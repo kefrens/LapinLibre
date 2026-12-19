@@ -9,7 +9,10 @@ their instances, the schedules and the language. This server plays that
 platform:
 
 - it logs the controller in, whatever its id and password (account.conf on the
-  rabbit must still have both, or the controller doesn't answer);
+  rabbit must still have both, or the controller doesn't answer); with a
+  "token" in the settings, only a controller whose password is that token,
+  and then only that rabbit, or a client that gives the token, may use the
+  HTTP port, the speech server and the speech-recognition server;
 - it pushes a configuration made from an applications folder, one
   subfolder per application (descriptor.xml, main.js, ...), and serves each
   one as a zip at <url_app>/file/<apiKey>/<version>/get;
@@ -42,6 +45,8 @@ import argparse
 import datetime
 import email
 import email.policy
+import hashlib
+import hmac
 import io
 import json
 import re
@@ -67,6 +72,15 @@ TYPE = "lapinlibre.platform.PlatformMessage"
 # How long after `run` the application starts: `run` pushes a one-shot date
 # schedule this far ahead (see Server.run_app()).
 RUN_DELAY_S = 3
+
+# A token: what the rabbit's install accepts for SERVER_TOKEN= (image/usbkey/applysettings.sh).
+TOKEN_RE = re.compile(r"[A-Za-z0-9._~-]{8,64}")
+
+
+def make_token():
+    """A new token: 4 groups of 5 letters and digits, easy to copy by hand (about 100 bits)."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(5)) for _ in range(4))
 
 
 def zone_time(t, zone):
@@ -366,6 +380,46 @@ class Apps:
         return "scheduleConfig { " + " ".join(parts) + " }"
 
 
+class Access:
+    """Who may use the HTTP port, the speech server and the speech-recognition server.
+
+    Without a "token" in the settings, all clients may (as before). With one, a client may if it is
+    the rabbit whose controller logged in with that token as its password (the address of its
+    connection), or if it gives the token: the header X-LapinLibre-Token, the header
+    "Authorization: Bearer <token>" or the query parameter token. The platform port checks the
+    token itself, in the login (Platform.handle)."""
+
+    def __init__(self, apps):
+        self.apps = apps
+        self.rabbits = set()        # the address of the rabbit that last logged in with the token
+
+    def token(self):
+        t = self.apps.settings.get("token")
+        return t if isinstance(t, str) and t else None
+
+    def allows(self, address, headers=None, query=""):
+        token = self.token()
+        if token is None or address in self.rabbits:
+            return True
+        given = []
+        if headers is not None:
+            given.append(headers.get("X-LapinLibre-Token") or "")
+            auth = headers.get("Authorization") or ""
+            if auth[:7].lower() == "bearer ":
+                given.append(auth[7:].strip())
+        given += urllib.parse.parse_qs(query).get("token", [])
+        return any(hmac.compare_digest(g.encode(), token.encode()) for g in given if g)
+
+    def answer_ok(self, challenge, answer):
+        """The controller's answer to the challenge is md5(password + challenge): is its password the
+        token? True without a token."""
+        token = self.token()
+        if token is None:
+            return True
+        expected = hashlib.md5((token + challenge).encode()).hexdigest()
+        return hmac.compare_digest(expected.encode(), (answer or "").encode())
+
+
 class AppReports:
     """What applications report to /log, kept for appctl.py app-log (the last 1000)."""
 
@@ -398,6 +452,15 @@ class HttpHandler(BaseHTTPRequestHandler):
     apps = None
     uploads = None
     rest = None                 # rest_api.RestApi: /api/karotz/<action>
+    access = None               # Access: with a token, who may use this port
+
+    def refused(self, query):
+        """With a token, a client that isn't the rabbit and gives no token gets 401."""
+        if self.access is None or self.access.allows(self.client_address[0], self.headers, query):
+            return False
+        log(f"http: {self.command} {self.path.partition('?')[0]} from {self.client_address[0]}: refused (no token)")
+        self.reply(401, "token required\n")
+        return True
 
     def reply(self, code, body, ctype="text/plain; charset=UTF-8"):
         data = body.encode() if isinstance(body, str) else body
@@ -409,6 +472,8 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
+        if self.refused(query):
+            return
         if path.startswith("/api/karotz/") and self.rest is not None:
             code, xml = self.rest.handle(path[len("/api/karotz/"):], query)
             log(f"rest: {path} -> {code}")
@@ -440,7 +505,9 @@ class HttpHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        path = self.path.partition("?")[0]
+        path, _, query = self.path.partition("?")
+        if self.refused(query):
+            return
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
         if path == "/log":
@@ -484,8 +551,11 @@ class HttpHandler(BaseHTTPRequestHandler):
 class Platform:
     asr_answer = None           # asr_server.set_answer, with --asr-port
 
-    def __init__(self, codec, apps, hold=False):
+    def __init__(self, codec, apps, hold=False, access=None):
         self.codec, self.apps = codec, apps
+        self.access = access or Access(apps)
+        self.challenge = None       # the authenticationToken sent to the controller now connected
+        self.peer = None            # its address
         self.hold = hold            # wait for the "login" command before logging the controller in
         self.lock = threading.Condition()
         self.sock = None            # the controller's connection
@@ -573,6 +643,7 @@ class Platform:
                 except OSError:
                     pass
             self.sock, self.logged_in, self.interactive_id = sock, False, None
+            self.peer, self.challenge = address[0], None
         if not self.hold:
             self.log_in()
         try:
@@ -588,7 +659,8 @@ class Platform:
                     self.sock, self.logged_in, self.interactive_id = None, False, None
 
     def log_in(self):
-        self.send(f"authenticationToken {{ token: {quote(secrets.token_hex(16))} }}")
+        self.challenge = secrets.token_hex(16)
+        self.send(f"authenticationToken {{ token: {quote(self.challenge)} }}")
 
     @staticmethod
     def recv_exact(sock, n):
@@ -625,7 +697,22 @@ class Platform:
             self.answer_message_query(text, msg_id.group(1))
         if "authenticationResponse" in top and not self.logged_in:
             login = re.search(r'login: "([^"]*)"', text)
-            log(f"logged in: {login.group(1) if login else '?'}")
+            answer = re.search(r'authentication: "([^"]*)"', text)
+            if not self.access.answer_ok(self.challenge or "", answer.group(1) if answer else ""):
+                # The rabbit's account.conf pwd (SERVER_TOKEN= in lapinlibre.txt) isn't the token.
+                log(f"login refused from {self.peer}: the rabbit's password is not the token")
+                with self.lock:
+                    sock = self.sock
+                if sock is not None:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                return
+            log(f"logged in: {login.group(1) if login else '?'}"
+                + (f" (token checked, {self.peer} may use the servers)" if self.access.token() else ""))
+            if self.access.token() and self.peer:
+                self.access.rabbits = {self.peer}
             self.logged_in = True
             self.push_configuration()
         if "interactiveMode" in top and "action: STOP" in text:
@@ -822,7 +909,7 @@ class ControlHandler(socketserver.StreamRequestHandler):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--apps", required=True, help="applications folder (one subfolder per application)")
+    p.add_argument("--apps", help="applications folder (one subfolder per application); required")
     p.add_argument("--settings", help="settings file (JSON): instances, schedules, wake-up times, lang")
     p.add_argument("--listen", default="0.0.0.0", help="address for the controller and HTTP (default 0.0.0.0)")
     p.add_argument("--port", type=int, default=9123)
@@ -844,17 +931,31 @@ def main():
                    help="encode/decode with the protobuf package or the protoc command (default: the package if installed)")
     p.add_argument("--protoc", default="protoc", help="the protoc command, when that is the codec")
     p.add_argument("--proto", default=str(DEFAULT_PROTO))
+    p.add_argument("--make-token", action="store_true",
+                   help='print a new random token for the settings\' "token" (and SERVER_TOKEN= on the rabbit), then stop')
     a = p.parse_args()
+    if a.make_token:
+        print(make_token())
+        return 0
+    if not a.apps:
+        p.error("the following arguments are required: --apps")
 
     apps = Apps(a.apps, a.settings)
     codec = Codec(a.protoc, a.proto, a.codec)
-    platform = Platform(codec, apps, hold=a.hold)
-    log(f"applications: {', '.join(apps.keys()) or '(none)'}; messages through the {codec.name}")
+    access = Access(apps)
+    token = access.token()
+    if token is not None and not TOKEN_RE.fullmatch(token):
+        log('the settings\' "token" must be 8 to 64 letters, digits, ".", "_", "~" or "-": '
+            "the rabbit's install refuses it")
+    platform = Platform(codec, apps, hold=a.hold, access=access)
+    log(f"applications: {', '.join(apps.keys()) or '(none)'}; messages through the {codec.name}"
+        + ("; token required" if token else "; no token: the servers are open to the network"))
 
     sys.path.insert(0, str(HERE))
     import rest_api
     platform.rest = HttpHandler.rest = rest_api.RestApi(platform, apps, log)
     HttpHandler.apps = apps
+    HttpHandler.access = access
     HttpHandler.uploads = Path(a.uploads)
     HttpHandler.uploads.mkdir(parents=True, exist_ok=True)
     httpd = ThreadingHTTPServer((a.listen, a.http_port), HttpHandler)
@@ -874,7 +975,7 @@ def main():
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import tts_server
         try:
-            tts = tts_server.speech_server(a.listen, a.tts_port)
+            tts = tts_server.speech_server(a.listen, a.tts_port, allow=access.allows)
         except (RuntimeError, OSError) as e:
             log(f"speech server not started: {e}")
         else:
@@ -886,7 +987,8 @@ def main():
         sys.path.insert(0, str(HERE))
         import asr_server
         try:
-            asr = asr_server.asr_server(a.listen, a.asr_port, a.asr_answer, keep=a.uploads)
+            asr = asr_server.asr_server(a.listen, a.asr_port, a.asr_answer, keep=a.uploads,
+                                        allow=lambda address: access.allows(address))
         except (RuntimeError, OSError) as e:
             log(f"speech recognition not started: {e}")
         else:

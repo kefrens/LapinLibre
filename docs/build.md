@@ -483,7 +483,7 @@ This stage builds LapinLibre's programs and the install tools of the key.
 | Output folder | Contents | Place in the core |
 |---|---|---|
 | `rootfs/` | `power`, `ears`, `led` | `/karotz/bin` |
-| `usr/` | `immortaldog` and the daemons: `button-daemon`, `ears-daemon`, `led-daemon`, `rfid-daemon`, `scheduler-daemon`, `webcam-daemon`, `serial-daemon`, `controller`, `multimedia-daemon`, `voice-daemon`, `k2k-daemon`, `karotzVM` | `/usr/karotz/bin` |
+| `usr/` | `immortaldog`, `volume` and the daemons: `button-daemon`, `ears-daemon`, `led-daemon`, `rfid-daemon`, `scheduler-daemon`, `webcam-daemon`, `serial-daemon`, `controller`, `multimedia-daemon`, `voice-daemon`, `k2k-daemon`, `karotzVM` | `/usr/karotz/bin` |
 | `usr/bin/` | `karotz-player` | `/usr/bin` |
 | `usr/lib/` | `libkarotz-common.so`, `libkarotz-messages.so` | `/usr/karotz/lib` |
 | `usr/scripts/k2k/` | `playback`, `rec` | `/usr/scripts/k2k` |

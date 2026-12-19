@@ -77,6 +77,20 @@ curl -u admin:<password> --data-urlencode "url=http://radio.example/stream.mp3" 
 curl -u admin:<password> "http://lapinlibre.local/cgi-bin/sound_control?cmd=stop"
 ```
 
+### Set the volume
+
+1. Open the web page.
+2. In the Sound section, move the volume slider and let it go. The rabbit takes the new level at once, for the music, the speech and the sounds.
+
+To do the same from a command line, type:
+
+```sh
+curl -u admin:<password> "http://lapinlibre.local/cgi-bin/volume_set?level=60"
+curl -u admin:<password> http://lapinlibre.local/cgi-bin/volume
+```
+
+The rabbit keeps the level and sets it again at each start.
+
 ### Set up the clock, moods, stories, sounds and radio stations
 
 The talking clock needs only a speech server. The other features play files that you put on the USB key. The rabbit has no files of its own for them.
@@ -298,7 +312,7 @@ The page loads `status` first, and again every 30 s while the page is visible, a
 | Sleep | Go to sleep, wake up, wake up silently. | `sleep`, `wakeup` |
 | LED | Colour swatches, colour, pulse, second colour, period; set or turn off. Shows the LED that the API set last. | `leds` |
 | Ears | Move to two positions (0 to 16), with or without recalibration; recalibrate; random; turn the API's ear moves off or on. | `ears`, `ears_reset`, `ears_random`, `ears_mode` |
-| Sound | The list of sounds with a play button; play a URL; pause or resume, stop, previous, next. | `sound_list`, `sound`, `sound_control` |
+| Sound | The volume slider (sent when it is let go); the list of sounds with a play button; play a URL; pause or resume, stop, previous, next. | `volume`, `volume_set`, `sound_list`, `sound`, `sound_control` |
 | Speech | Speak a text with a voice from the list; say the time. | `voice_list`, `tts`, `apps/clock` |
 | Camera | Take a picture; show a live picture that is not stored; the gallery; delete one picture or all of them. | `snapshot`, `snapshot_view`, `snapshot_list`, `snapshot_get`, `lapinlibre/snapshot_delete`, `clear_snapshots` |
 | RFID tags | Learn tags with a countdown; the tag list; edit a tag (name, colour, action); test a URL; remove the action; forget a tag or all tags. | `rfid_start_record`, `rfid_stop_record`, `rfid_list_ext`, `rfid_rename`, `rfid_assign_karotz`, `rfid_assign_url`, `rfid_test_url`, `rfid_unassign`, `rfid_delete`, `clear_rfid` |
@@ -339,7 +353,11 @@ While the moves are off, `ears`, `ears_random` and `ears_reset` answer with the 
 | `sound` (change, hardware) | `id` a sound's name, or `url` an `http://` or `https://` URL (one of the two) | Stops the playback (`Multimedia.stop`), then plays the file or the URL (a file, a stream or a playlist) (`Multimedia.play`). Answers when the playback starts. | `return`; with `url`, also `url` |
 | `sound_list` (read) | none | Lists the sounds `sound` plays: the `.mp3` and `.wav` files of `/mnt/usbkey/sounds`, then of `/usr/karotz/sounds`; each name once, sorted. | `sounds`: a list of `{"id": name}` |
 | `sound_control` (change, hardware) | `cmd`: `pause`, `resume`, `stop`, `quit`, `next` or `previous` (required) | Controls the playback of `multimedia-daemon`. `pause` pauses, or resumes what the API paused last (a toggle). `quit` is the same as `stop`. | `return`, `cmd` |
+| `volume` (read) | none | The loudness that `volume_set` kept in `/usr/etc/conf/web/volume`. A missing or damaged file gives 100. | `volume` (0 to 100), `kept` (`1` when a level is kept, else `0`), `return` |
+| `volume_set` (change) | `level` 0 to 100 (required) | Sets the loudness of all that the rabbit plays (music, speech, sounds) with `/usr/karotz/bin/volume`, then keeps it in `/usr/etc/conf/web/volume`, written only when it changes. Works while the rabbit sleeps. | `return`, `volume` |
 | `radios_list` (read) | none | Lists the stations in `radios.txt` on the USB key: one `name|url` for each line; blank lines, `#` lines and lines with a bad URL are skipped; 500 stations at most. `sound?url=` plays a station. Empty without a USB key. | `streams`: a list of `{"id": number, "name", "url"}`, numbered from 1 |
+
+The volume is the codec's master volume (UDA134x, register `DATA000`), set through the OSS mixer `/dev/mixer`, which mdev gives to the group `web` (mode 0660). Levels 1 to 100 attenuate by 40 dB to 0 dB, in equal steps of about 0.4 dB; level 0 is silent. 100 is the codec's full volume, which the rabbit has without a kept level. `S40lapinlibre` sets the kept level again at each start, before the daemons. The tool never writes the register value 63: LapinLibre's codec driver takes it as the start of an extended-register write.
 
 A sound's name has 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` and `-`. The USB key comes first; for each folder, `.mp3` comes before `.wav`. [sound-map.md](sound-map.md) lists the rabbit's own sounds. A URL has 1024 bytes at most, a host name or IPv4 address, an optional port, and only URL characters and `%XX` escapes.
 

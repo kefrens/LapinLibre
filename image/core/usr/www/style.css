@@ -321,6 +321,21 @@ input[type="color"] {
   padding: 4px;
 }
 
+input[type="range"] {
+  accent-color: var(--accent);
+  min-height: 44px;
+  padding: 0;
+}
+
+.volume output {
+  min-width: 3ch;
+  font-size: 1.4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding-bottom: 6px;
+}
+
 label.block {
   display: flex;
   flex-direction: column;

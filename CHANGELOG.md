@@ -21,6 +21,8 @@
 
 ### Added
 
+- A volume for everything the rabbit plays. The web page's Sound section has a slider, and the API has `volume` and `volume_set?level=0..100`. The level is set on the codec through the new `/usr/karotz/bin/volume` tool, kept on the flash and set again at each start. mdev now gives `/dev/mixer` to the group `web`.
+- The app server can require a token: `"token"` in its settings file, and `SERVER_TOKEN=` in `lapinlibre.txt` (the controller's platform password). With it, the server refuses a rabbit whose password isn't the token, and only that rabbit, or a client that gives the token (`X-LapinLibre-Token`, `Authorization: Bearer` or `?token=`), may use the HTTP port, the speech server and the speech-recognition server. `app_server.py --make-token` makes one.
 - The test speech-recognition server can recognise what is said (`asr_server.py --answer recognise`, `app_server.py --asr-answer recognise`): Parakeet TDT 0.6B v3 on the CPU, through sherpa-onnx (a new package of `tools/app-server`), in 25 European languages, with Silero VAD to find the end of the speech. It answers the grammar's alternative closest to what was said, or that nothing matched, or that nobody spoke. On the rabbit, a long press and "hello" starts the Hello application. `asr_server.py --fetch` gets the model files (about 640 MB).
 - The rabbit's recognition audio is now documented as it is: mu-law at 8000 samples a second (voice-daemon reads 16 kHz and sends every second byte), not 16 kHz.
 - The speech server streams a long text sentence by sentence: the rabbit starts to speak once the first sentence is made, instead of after the whole text. voice-daemon passes the speech to madplay as it arrives.

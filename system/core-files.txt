@@ -403,6 +403,7 @@ usr:karotz/bin/rfid-daemon f 0755 0:0 own
 usr:karotz/bin/scheduler-daemon f 0755 0:0 own
 usr:karotz/bin/serial-daemon f 0755 0:0 own
 usr:karotz/bin/voice-daemon f 0755 0:0 own
+usr:karotz/bin/volume f 0755 0:0 own  # the loudness, on the codec through /dev/mixer
 usr:karotz/bin/webcam-daemon f 0755 0:0 own
 usr:karotz/lib d 0755 0:0
 usr:karotz/lib/libkarotz-common.so f 0755 0:0 own
@@ -1335,6 +1336,8 @@ usr:www/cgi-bin/sound_control f 0755 0:0 core
 usr:www/cgi-bin/sound_list f 0755 0:0 core
 usr:www/cgi-bin/tts f 0755 0:0 core  # speech through voice-daemon and the app server's speech server
 usr:www/cgi-bin/voice_list f 0755 0:0 core
+usr:www/cgi-bin/volume f 0755 0:0 core  # the loudness volume_set keeps
+usr:www/cgi-bin/volume_set f 0755 0:0 core  # sets the loudness on the codec (/usr/karotz/bin/volume)
 usr:www/cgi-bin/display_cache f 0755 0:0 core  # there is no speech cache: always empty
 usr:www/cgi-bin/clear_cache f 0755 0:0 core
 usr:www/cgi-bin/snapshot f 0755 0:0 core  # snapshots kept in RAM, the newest 10

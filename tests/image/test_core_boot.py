@@ -742,6 +742,9 @@ class S40Test(unittest.TestCase):
              f'p=$1; shift; for a; do last=$a; done\necho "immortaldog ${{last##*/}} $*" >> {self.log}\n'
              'sleep 30 > /dev/null 2>&1 &\necho $! > "$p"')
         stub(sb / "karotz/scripts/web-files.sh", f'echo "web-files" >> {self.log}')
+        # The volume tool: records its level, refuses what isn't 0 to 100 as the real one does.
+        stub(sb / "usr/karotz/bin/volume",
+             f'echo "volume $*" >> {self.log}\ncase $1 in ""|*[!0-9]*) exit 2 ;; esac\n[ "$1" -le 100 ]')
         stub(sb / "bin/dbus-send", 'echo "   boolean true"')
         stub(sb / "bin/uuidgen", "echo 1234")
         stub(sb / "bin/start-stop-daemon", f'echo "start-stop-daemon $*" >> {self.log}')
@@ -750,7 +753,8 @@ class S40Test(unittest.TestCase):
             stub(sb / "usr/scripts" / name, "exit 0")
         script = S40.read_text(encoding="utf-8")
         for path in ("/usr/karotz/uuid.conf", "/usr/etc/conf/playsounds", "/usr/karotz/bin", "/var/run/karotz",
-                     "/usr/sbin/mdnsd", "/var/run/mdnsd.pid", "/usr/scripts/", "/karotz/scripts/web-files.sh"):
+                     "/usr/sbin/mdnsd", "/var/run/mdnsd.pid", "/usr/scripts/", "/karotz/scripts/web-files.sh",
+                     "/usr/etc/conf/web/volume"):
             script = script.replace(path, f"{sb}{path}")
         self.script = sb / "S40lapinlibre"
         self.script.write_text(script, newline="\n")
@@ -793,6 +797,20 @@ class S40Test(unittest.TestCase):
         self.log.unlink()
         self.run_s40("start")
         self.assertEqual(self.started().count("tag_listener"), 1)
+
+    def test_kept_volume_set_before_the_daemons(self):
+        self.run_s40("start")
+        self.assertNotIn("volume", self.log.read_text())  # none kept: the codec stays as it is
+        (self.sb / "usr/etc/conf/web").mkdir(parents=True)
+        (self.sb / "usr/etc/conf/web/volume").write_text("35\n")
+        self.log.unlink()
+        self.run_s40("start")
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(lines[0], "volume 35")
+        (self.sb / "usr/etc/conf/web/volume").write_text("loud\n")
+        self.log.unlink()
+        self.run_s40("start")
+        self.assertIn("logger -t S40lapinlibre the kept volume couldn't be set", self.log.read_text())
 
     def test_stop_ends_the_listener(self):
         self.run_s40("start")

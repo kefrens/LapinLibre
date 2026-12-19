@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# volume (read-only): the rabbit's loudness, 0 (silent) to 100, as volume_set last kept it with the
+# API's data; 100 (the codec's full volume, the rabbit's own) when it never set one.
+. /usr/share/lapinlibre/web.sh
+web_begin read
+level=100 kept=0
+if first_line "$WEB_DATA/volume"; then
+    case $FL in
+    '' | *[!0-9]*) ;;
+    *) nozeros "$FL"; [ ${#NZ} -le 3 ] && [ "$NZ" -le 100 ] && level=$NZ kept=1 ;;
+    esac
+fi
+jo_begin
+jo_str volume "$level"
+jo_str kept "$kept"
+jo_str return 0
+reply_json "{$JO}"

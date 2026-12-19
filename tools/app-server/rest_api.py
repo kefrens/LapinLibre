@@ -61,7 +61,8 @@ def text_to_xml(text):
 
 
 def signature_ok(params, secret):
-    query = "&".join(f"{k}={params[k]}" for k in sorted(params) if k != "signature")
+    # token is the app server's own (its settings' "token"), not the application's: never signed.
+    query = "&".join(f"{k}={params[k]}" for k in sorted(params) if k not in ("signature", "token"))
     expected = base64.b64encode(hmac.new(secret.encode(), query.encode(), hashlib.sha1).digest()).decode()
     return hmac.compare_digest(expected, params.get("signature", ""))
 

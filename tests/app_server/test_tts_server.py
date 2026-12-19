@@ -119,6 +119,28 @@ class StreamTest(unittest.TestCase):
         status, _, _ = self.post(self.serve(FakeEngine(fail_on="first")), self.TEXT)
         self.assertEqual(status, 500)
 
+    def test_a_client_that_allow_refuses_gets_401(self):
+        # app_server.py's token: allow(address, headers, query) decides; the path keeps the language.
+        seen = []
+
+        def allow(address, headers, query):
+            seen.append((address, query))
+            return query == "token=good"
+        tts_server.Handler.allow = staticmethod(allow)
+        self.addCleanup(setattr, tts_server.Handler, "allow", None)
+        engine = FakeEngine()
+        port = self.serve(engine)
+        status, _, _ = self.post(port, self.TEXT)
+        self.assertEqual(status, 401)
+        self.assertEqual(engine.calls, [])
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("POST", "/fr?token=good", b"<s>Bonjour.</s>")
+        reply = conn.getresponse()
+        reply.read()
+        conn.close()
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(seen, [("127.0.0.1", ""), ("127.0.0.1", "token=good")])
+
 
 if __name__ == "__main__":
     unittest.main()

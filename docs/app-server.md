@@ -53,6 +53,29 @@ Use this procedure to make the rabbit use your server. The install does it from 
 
 See [How the rabbit finds the server](#how-the-rabbit-finds-the-server) for the files that the install changes.
 
+### Protect the servers with a token
+
+Without a token, all computers on your network can use the server. With a token, the server takes only your rabbit and the clients that give the token.
+
+1. Make a token:
+
+   ```
+   uv run python app_server.py --make-token
+   ```
+
+2. Put it in the settings file, for example `"token": "K7QX4-M2PDZ-9KTEB-W3HNR"`, and start the server with `--settings`.
+3. Open `lapinlibre.txt` on the USB key and set `SERVER_TOKEN=` to the same token.
+4. Install from the USB key (see [install.md](install.md)).
+5. Check the server's log. After the rabbit connects, it shows `logged in: lapinlibre (token checked, <the rabbit's address> may use the servers)`. If it shows `login refused`, the two tokens are not the same.
+
+To use the HTTP port from another computer, give the token in the header `X-LapinLibre-Token`, in `Authorization: Bearer <token>`, or as the query parameter `token`:
+
+```
+curl -H "X-LapinLibre-Token: <token>" http://192.168.1.10:8080/text
+```
+
+To remove the token, remove `"token"` from the settings file. The rabbit can keep its token: a server without a token accepts every password.
+
 ### Open the firewall on Windows
 
 Use this procedure if the rabbit cannot connect to the server on Windows.
@@ -156,6 +179,7 @@ Messages are `PlatformMessage` protobufs from `userland/proto/platform-message.p
 | `--tts-port N` | none | Also start the speech server on this port. If there is no MP3 encoder or no speech engine, the server logs a message and continues without speech. |
 | `--asr-port N` | none | Also start the speech-recognition server on this port. |
 | `--asr-answer A` | `first` | What the speech-recognition server answers: `recognise` (what was said), `first`, `nomatch`, or the words. |
+| `--make-token` | off | Prints a new random token (four groups of five letters and digits, about 100 bits) and stops. `--apps` is then not needed. |
 | `--uploads DIR` | `uploads/` in `tools/app-server` | The folder for files posted to `/upload`, and for `asr-last.raw` and `asr-last.wav`. The server makes it if it does not exist. |
 | `--codec C` | `auto` | `auto`, `python` or `protoc`. See [Codec and packages](#codec-and-packages). |
 | `--protoc CMD` | `protoc` | The protoc command, for the `protoc` codec. |
@@ -193,6 +217,7 @@ The settings file is a JSON object. `settings.example.json` is an example. All k
 | `contacts` | list | The contact list that the server sends after the login. `karotz.contact.get` returns it. |
 | `messages` | list | The messages in the message store at the start. |
 | `social` | object | The social keys in `config`, for `social.init`. |
+| `token` | string | The token, 8 to 64 letters, digits, `.`, `_`, `~` or `-`. With it, the server refuses a controller whose password (`SERVER_TOKEN=` on the rabbit) is not the token, and refuses clients other than that rabbit that give no token. See [Security](#security). |
 
 An instance has these keys:
 
@@ -355,7 +380,7 @@ All endpoints are on the HTTP port (`--http-port`, default 8080).
 | `GET /asr/grammar/<id>.abnf` | Sends the launch grammar of the server (ABNF). |
 | `GET /api/karotz/<action>` | The REST API. |
 
-Other paths give 404.
+Other paths give 404. With a `token` in the settings, a client that is not the rabbit and gives no token gets 401 for every path (see [Security](#security)).
 
 ### The REST API
 
@@ -474,7 +499,7 @@ The rabbit's configuration uses 9123, 8080, 8081 and 8443. If you change these p
 
 ### Security
 
-The app server is for your own computer, your own rabbit and a trusted network. These are the facts:
+The app server is for your own computer, your own rabbit and a trusted network. These are the facts without a token:
 
 - The platform port, the HTTP port, the speech port and the speech-recognition port listen on `0.0.0.0` by default, so all computers that can reach them can connect. There is no authentication and no TLS.
 - The platform port accepts any connection as the controller, and any id and password. A connected rabbit gets the applications, schedules and commands of the server, which include `system` commands such as telnet on and reboot.
@@ -483,7 +508,15 @@ The app server is for your own computer, your own rabbit and a trusted network. 
 - The speech server makes speech for all clients.
 - The control port listens on `127.0.0.1` only, so only programs on the same computer can send commands. It has no authentication.
 
-Run the server on your own machine, on a trusted network. Do not put it on a public server.
+With a `token` in the settings:
+
+- The login checks the controller's answer to its challenge: the controller sends md5(password + challenge), so the token never goes over the network. A controller whose password is not the token is refused, and its connection is closed. The log says `login refused from <address>`.
+- The address of the rabbit that logged in with the token may then use the HTTP port, the speech server and the speech-recognition server, as before: downloads, applications, speech and recognition need no change on the rabbit. It stays allowed until another rabbit logs in with the token.
+- Any other client of the HTTP port must give the token (header `X-LapinLibre-Token`, `Authorization: Bearer <token>`, or the query parameter `token`), or it gets HTTP 401. The REST API's signature leaves out the `token` parameter.
+- The speech server gives speech to the rabbit, and to a client that gives the token in the same ways; others get 401. The speech-recognition server takes a session only from the rabbit's address, because voice-daemon cannot send a token there.
+- `speech_server()` and `asr_server()` take this rule from `app_server.py`. `tts_server.py` and `asr_server.py` run alone have no token and stay open.
+
+The token protects against other people on your network, not against someone who can read or forge its traffic: there is still no TLS, and an address can be spoofed on a local network. Run the server on your own machine, on a trusted network. Do not put it on a public server.
 
 ### Tests
 

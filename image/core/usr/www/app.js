@@ -434,6 +434,27 @@
       for (const button of document.querySelectorAll("#sound [data-cmd]")) {
         button.addEventListener("click", () => act("sound", "sound_control", { cmd: button.dataset.cmd }, "Done."));
       }
+      // The volume: the number follows the slider, and the level is sent when it is let go.
+      const slider = $("sound-volume");
+      slider.addEventListener("input", () => {
+        $("sound-volume-value").textContent = slider.value;
+      });
+      slider.addEventListener("change", () => {
+        act("sound", "volume_set", { level: slider.value }, (d) => "The volume is " + d.volume + ".");
+      });
+      sound.loadVolume();
+    },
+
+    async loadVolume() {
+      let reply;
+      try {
+        reply = await api("volume");
+      } catch (e) {
+        return;
+      }
+      if (problemOf(reply)) return;
+      $("sound-volume").value = String(reply.data.volume);
+      $("sound-volume-value").textContent = String(reply.data.volume);
     },
 
     async refresh() {

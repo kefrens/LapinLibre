@@ -19,7 +19,7 @@ CONF=/usr/etc/conf
 BOM=$(printf '\357\273\277')
 
 WIFI_SSID= WIFI_PASSWORD= IP= NETMASK= GATEWAY= DNS= SSH_PUBKEY= TELNET= WEB_PASSWORD=
-SERVER= TTS_SERVER= ASR_SERVER= LANGUAGE= HOSTNAME=
+SERVER= TTS_SERVER= ASR_SERVER= SERVER_TOKEN= LANGUAGE= HOSTNAME=
 problems=""
 problem() { problems="${problems}${problems:+; }$1"; }
 
@@ -40,7 +40,7 @@ if [ -f "${FILE}" ]; then
         value="${value#"${value%%[![:space:]]*}"}"
         case "${value}" in \"*\") value=${value#\"}; value=${value%\"} ;; \'*\') value=${value#\'}; value=${value%\'} ;; esac
         case "${key}" in
-        WIFI_SSID|WIFI_PASSWORD|IP|NETMASK|GATEWAY|DNS|SSH_PUBKEY|TELNET|WEB_PASSWORD|SERVER|TTS_SERVER|ASR_SERVER|LANGUAGE|HOSTNAME)
+        WIFI_SSID|WIFI_PASSWORD|IP|NETMASK|GATEWAY|DNS|SSH_PUBKEY|TELNET|WEB_PASSWORD|SERVER|TTS_SERVER|ASR_SERVER|SERVER_TOKEN|LANGUAGE|HOSTNAME)
             printf -v "${key}" '%s' "${value}" ;;
         *) problem "line ${n}: unknown setting ${key}" ;;
         esac
@@ -86,6 +86,9 @@ is_host() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; }
     problem "TTS_SERVER must be a URL like http://192.168.1.10:8081"
 [ -z "${ASR_SERVER}" ] || [[ "${ASR_SERVER}" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
     problem "ASR_SERVER must be host or host:port, like 192.168.1.10:8443"
+# The app server's token (its settings' "token"): the controller's platform password.
+[ -z "${SERVER_TOKEN}" ] || [[ "${SERVER_TOKEN}" =~ ^[A-Za-z0-9._~-]{8,64}$ ]] ||
+    problem "SERVER_TOKEN must be 8 to 64 letters, digits, dots, dashes, underscores or tildes"
 [ -z "${LANGUAGE}" ] || [[ "${LANGUAGE}" =~ ^[a-z][a-z]-[A-Z][A-Z]$ ]] || problem "LANGUAGE must look like en-US or fr-FR"
 [ -z "${HOSTNAME}" ] || [[ "${HOSTNAME}" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] ||
     problem "HOSTNAME must be lower-case letters, digits and dashes, like lapinlibre or kitchen-rabbit"
@@ -148,7 +151,14 @@ if [ -n "${SERVER}" ]; then
     set_ini "${CONF}/karotz.conf" karotz url_update "http://127.0.0.1:1"
     LOG "Settings: app server ${SERVER}"
 fi
-# The controller's platform account, whatever the app server: any values, but both set.
+# The controller's platform account: any values, but both set. Its password answers the app
+# server's login challenge, so with a token on the server it must be that token (SERVER_TOKEN).
+if [ -n "${SERVER_TOKEN}" ]; then
+    rm -f "${CONF}/account.conf.new"
+    (umask 077 && printf '[account]\nid=lapinlibre\npwd=%s\n' "${SERVER_TOKEN}" > "${CONF}/account.conf.new") &&
+        mv -f "${CONF}/account.conf.new" "${CONF}/account.conf" || ERROR "can't write the server token"
+    LOG "Settings: server token set"
+fi
 [ -s "${CONF}/account.conf" ] || printf '[account]\nid=lapinlibre\npwd=lapinlibre\n' > "${CONF}/account.conf"
 TTS_URL=${TTS_SERVER:-${SERVER:+http://${SERVER}:8081}}
 if [ -n "${TTS_URL}" ]; then

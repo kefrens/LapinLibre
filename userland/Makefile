@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# The Karotz userland: 18 programs and two shared libraries.
+# The Karotz userland: 19 programs and two shared libraries.
 #
 #   make OUT=<dir>                 build with the host toolchain (for tests)
 #   make OUT=<dir> CROSS=... ...   build for the rabbit (system/userland.sh
@@ -37,7 +37,7 @@ all: tools libs daemons
 .SECONDEXPANSION:
 
 # --- standalone tools (no D-Bus) -----------------------------------------
-TOOLS := rootfs/power rootfs/ears rootfs/led usr/immortaldog \
+TOOLS := rootfs/power rootfs/ears rootfs/led usr/immortaldog usr/volume \
          usr/scripts/k2k/playback usr/scripts/k2k/rec
 tools: $(addprefix $(OUT)/,$(TOOLS))
 $(addprefix $(OUT)/,$(TOOLS)): $(OUT)/%: $$(wildcard $(S)/src/%/*.c)

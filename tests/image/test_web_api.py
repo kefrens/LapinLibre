@@ -42,12 +42,12 @@ LIBRARY = ROOT / "image/core/usr/share/lapinlibre/web.sh"
 LIBRARIES = sorted(LIBRARY.parent.glob("web*.sh"))
 READ_ONLY = ["status", "get_version", "get_free_space", "tools_log", "lapinlibre/status", "lapinlibre/logs",
              "lapinlibre/ssh", "lapinlibre/tag_action", "sound_list", "voice_list", "display_cache", "snapshot_list", "snapshot_get", "tools_ps",
-             "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list"]
+             "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list", "volume"]
 # The endpoints that drive the rabbit's daemons, and those that change something else.
 HARDWARE = ["leds", "ears", "ears_reset", "ears_random", "sleep", "wakeup", "sound", "sound_control", "tts",
             "snapshot", "snapshot_view", "rfid_start_record", "rfid_stop_record", "apps/moods", "apps/clock", "stories"]
 CHANGES = ["reboot", "ears_mode", "clear_cache", "clear_snapshots", "lapinlibre/snapshot_delete", "setclock", "rfid_rename", "rfid_delete",
-           "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz"]
+           "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz", "volume_set"]
 CGIS = READ_ONLY + HARDWARE + CHANGES
 LISTENER = ROOT / "image/core/usr/scripts/tag_listener"
 # The tools the programs use, besides the stubs.
@@ -336,6 +336,9 @@ class Sandbox:
         w("usr/karotz/sounds/bad name.wav", "RIFF")
         w("usr/karotz/sounds/wakeup.mp3", "ID3")
         w("usr/karotz/sounds/notes.txt", "x")
+        # The volume tool (/usr/karotz/bin/volume): records its level, fails with volume.fail.
+        stub(self.sb / "usr/karotz/bin/volume",
+             f'echo "volume $*" >> {self.actions}\n[ ! -f {self.sb}/volume.fail ]')
         (self.sb / "var/run/karotz").mkdir(parents=True)
         (self.sb / "var/lock").mkdir(parents=True)
         (self.sb / "mnt/usbkey").mkdir(parents=True)
@@ -756,7 +759,8 @@ class EndpointTest(WebApiCase):
                      "sound_list", "tts", "voice_list", "snapshot", "snapshot_view", "snapshot_list", "snapshot_get",
                      "clear_snapshots", "lapinlibre/snapshot_delete", "status", "rfid_start_record", "rfid_stop_record", "rfid_list_ext", "rfid_rename",
                      "rfid_delete", "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz",
-                     "moods_list", "stories_list", "radios_list", "apps/moods", "apps/clock", "stories"):
+                     "moods_list", "stories_list", "radios_list", "apps/moods", "apps/clock", "stories", "volume",
+                     "volume_set"):
             self.assertRegex(script, rf'"(cgi-bin/)?{path}[?"]')
         # A tag's rabbit actions offered by the page are exactly the ones the API allows.
         allowed = re.search(r'WEB_TAG_ENDPOINTS="([^"]*)"', LIBRARY.read_text(encoding="utf-8")).group(1).split()
@@ -764,6 +768,58 @@ class EndpointTest(WebApiCase):
         self.assertEqual(sorted(k for k in kinds if k != "url"), sorted(allowed))
         # The password never goes into the URL shown for an action.
         self.assertIn('shown.password = "<password>"', script)
+
+
+class VolumeTest(WebApiCase):
+    """volume and volume_set: the loudness on the codec, kept with the API's data."""
+
+    def kept(self):
+        path = self.sb / "usr/etc/conf/web/volume"
+        return path.read_text() if path.exists() else None
+
+    def test_unset_is_full_volume(self):
+        self.assertEqual(self.json("volume"), {"volume": "100", "kept": "0", "return": "0"})
+        self.assertNotIn("volume", self.box.actions_log())
+
+    def test_set_and_read_back(self):
+        self.assertEqual(self.json("volume_set", query="level=60", method="POST"), {"return": "0", "volume": "60"})
+        self.assertIn("volume 60\n", self.box.actions_log())
+        self.assertEqual(self.kept(), "60\n")
+        self.assertEqual(self.json("volume"), {"volume": "60", "kept": "1", "return": "0"})
+        self.assertEqual(self.json("volume_set", query="level=0")["volume"], "0")
+        self.assertEqual(self.json("volume")["volume"], "0")
+        self.assertEqual(self.json("volume_set", query="level=007")["volume"], "7")
+        self.assertEqual(self.kept(), "7\n")
+
+    def test_kept_only_when_it_changes(self):
+        self.json("volume_set", query="level=40")
+        path = self.sb / "usr/etc/conf/web/volume"
+        os.utime(path, (1000, 1000))
+        self.json("volume_set", query="level=40")
+        self.assertEqual(path.stat().st_mtime, 1000)
+        self.assertEqual(self.box.actions_log().count("volume 40"), 2)
+
+    def test_bad_levels(self):
+        for query in ("", "level=", "level=101", "level=-1", "level=abc", "level=5.5", "level=%zz", "level=1e2"):
+            with self.subTest(query):
+                self.assertError(self.json("volume_set", query=query), "level")
+        self.assertNotIn("volume", self.box.actions_log())
+        self.assertIsNone(self.kept())
+
+    def test_a_damaged_file_reads_as_unset(self):
+        for text in ("loud\n", "250\n", "\n", "-3\n"):
+            with self.subTest(text):
+                self.box.write("usr/etc/conf/web/volume", text)
+                self.assertEqual(self.json("volume"), {"volume": "100", "kept": "0", "return": "0"})
+
+    def test_the_tool_failing_keeps_nothing(self):
+        self.box.write("volume.fail", "")
+        self.assertError(self.json("volume_set", query="level=30"), "couldn't be set")
+        self.assertIsNone(self.kept())
+
+    def test_works_while_asleep(self):
+        self.json("sleep", method="POST")
+        self.assertEqual(self.json("volume_set", query="level=20"), {"return": "0", "volume": "20"})
 
 
 class CostTest(WebApiCase):

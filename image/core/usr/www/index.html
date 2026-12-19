@@ -98,6 +98,12 @@
       <div class="title-row">
         <h2>Sound</h2>
       </div>
+      <div class="controls volume">
+        <label class="grow">Volume of everything the rabbit plays
+          <input id="sound-volume" type="range" min="0" max="100" step="1" value="100">
+        </label>
+        <output id="sound-volume-value" for="sound-volume">100</output>
+      </div>
       <ul id="sound-list" class="sound-list"></ul>
       <div class="controls">
         <label class="grow">Play a URL (MP3, stream or playlist)

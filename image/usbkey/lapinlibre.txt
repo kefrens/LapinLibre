@@ -37,6 +37,10 @@ SERVER=
 # host:port like 192.168.1.10:8443. Empty: SERVER's.
 TTS_SERVER=
 ASR_SERVER=
+# The app server's token, if its settings file has one ("token"; app_server.py --make-token makes
+# one): with it, the server takes only this rabbit, and the people who give the token. 8 to 64
+# letters, digits, dots, dashes, underscores or tildes. Empty keeps the rabbit's.
+SERVER_TOKEN=
 
 # --- The rabbit's language, for example en-US, en-GB, fr-FR, de-DE or es-ES. Empty keeps it.
 LANGUAGE=

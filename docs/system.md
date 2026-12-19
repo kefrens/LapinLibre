@@ -288,7 +288,7 @@ The boot has these steps:
 14. If the network does not come up, the nose is red. `startup.sh` tries `network.sh` again every 30 seconds in the background, and continues with the next step when the network is up.
 15. `startup.sh` runs each executable `/etc/init.d/S??*` with `start`, in name order: `S30dbus-daemon` (the D-Bus system bus), then `S40lapinlibre` (the core daemons), then any later scripts.
 16. `S40lapinlibre` makes `/usr/karotz/uuid.conf` with `uuidgen` if it is empty or missing. The first time only, it makes `/usr/etc/conf/playsounds` (and the marker `playsounds.default`).
-17. `S40lapinlibre` starts each daemon under immortaldog, in this order: led, rfid, webcam, button, ears, multimedia, voice, scheduler, serial, k2k. Then it starts `/usr/scripts/dbus_watcher` and `/usr/scripts/tag_listener`, each under immortaldog and only when no live process holds its pid file. The tag listener runs as the user `web` (`setuidgid web`), like the web API; `/karotz/scripts/web-files.sh` makes its files first (see [The web user](#the-web-user)).
+17. `S40lapinlibre` sets the volume that the web API kept (`/usr/etc/conf/web/volume`, with `/usr/karotz/bin/volume`), if there is one. Then it starts each daemon under immortaldog, in this order: led, rfid, webcam, button, ears, multimedia, voice, scheduler, serial, k2k. Then it starts `/usr/scripts/dbus_watcher` and `/usr/scripts/tag_listener`, each under immortaldog and only when no live process holds its pid file. The tag listener runs as the user `web` (`setuidgid web`), like the web API; `/karotz/scripts/web-files.sh` makes its files first (see [The web user](#the-web-user)).
 18. `S40lapinlibre` waits at most 15 seconds until the bus names `com.mindscape.karotz.Led`, `Ears`, `Multimedia`, `Voice`, `Scheduler`, `Rfid` and `Button` have an owner. If some are missing, it logs `starting the controller without: <names>`. Then it starts the controller under immortaldog.
 19. `S40lapinlibre` starts `mdnsd -i wlan0`. The rabbit answers to `<name>.local` and advertises the services in `/etc/mdns.d` (SSH).
 20. `startup.sh` waits at most 30 seconds for `com.mindscape.karotz.Led`. Then it stops the `led` tool, and led-daemon pulses the nose cyan. From now on only led-daemon sets the nose.
@@ -326,6 +326,7 @@ The web server (`httpd`, its CGI programs) and the tag listener run as the user 
 | The clock | ntpd (root, started by `startup.sh`) keeps it set. `setclock` only waits for it. |
 | The SSH keys | `sshd.sh` (root) writes the public parts to `/var/run/ssh`. The key files stay root's. |
 | The camera's picture | webcam-daemon (root) writes `/tmp/picture.jpg`. `/tmp` stays root's (0755): `web` reads the picture and copies it. A `/tmp` that `web` could write would let it put a link where root writes. |
+| The volume | mdev gives `/dev/mixer` to the group `web` (mode 0660), so `volume_set` can run `/usr/karotz/bin/volume`. |
 | The nose | Only led-daemon: `startup.sh` stops its `led` tool as soon as led-daemon is on the bus. |
 
 ### immortaldog
