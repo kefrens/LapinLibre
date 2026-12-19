@@ -138,18 +138,75 @@ static void button_mclick(DBusGProxy *proxy, int count, gpointer data)
         send_button(pm::ButtonCallback::MULTIPLE);
 }
 
-/* Long press: listen for an application's name (orange light). */
+/* ---- listening (the long press) ------------------------------------------ */
+
+/* The pose karotz.conf's asr_ears gives the ears while the rabbit listens
+ * ("<left>,<right>", positions as ears.move takes them), or FALSE when it gives
+ * none (the default: the ears stay still, their motors aren't heard by the
+ * microphone). */
+static gboolean asr_ears_pose(int *left, int *right)
+{
+    char *text = controller_get_config(global_controller, "asr_ears", "");
+    gboolean ok = sscanf(text, "%d,%d", left, right) == 2;
+
+    free(text);
+    return ok;
+}
+
+/* The music that the long press paused plays on (resume TRUE) or stops (an
+ * application starts), and the ears leave their listening pose. */
+static void listening_done(gboolean resume)
+{
+    if (global_controller->music_paused_for_asr) {
+        global_controller->music_paused_for_asr = FALSE;
+        if (resume)
+            multimediaResume(global_controller->multimedia, NULL, 0);
+        else
+            multimediaStop(global_controller->multimedia, NULL, 0);
+    }
+    if (global_controller->asr_ears_moved) {
+        global_controller->asr_ears_moved = FALSE;
+        earsMove(global_controller->ears, NULL, 14, 30, 14, 30);
+    }
+}
+
+/*
+ * Long press. Whatever the rabbit says stops at once: the press interrupts
+ * it, also in an application (which still gets LONG_START, and the speech's
+ * end event). When available, it then listens for an application's name
+ * (orange light): music that plays is paused, and plays on after the
+ * recognition unless an application starts; other sounds stop.
+ */
 static void button_lclick_start(DBusGProxy *proxy, gpointer data)
 {
+    int left, right;
+
     (void)proxy;
     (void)data;
     g_log(NULL, G_LOG_LEVEL_DEBUG, "Received ButtonLClickStart signal");
     if (!global_controller->platform_authenticated)
         return;
+    if (global_controller->status.karotz == E_STATUS_KAROTZ_AVAILABLE ||
+        global_controller->status.karotz == E_STATUS_KAROTZ_INTERACTIVE)
+        ttsStop(global_controller->voice, NULL, 0);
     if (global_controller->status.karotz == E_STATUS_KAROTZ_AVAILABLE && global_controller->rfid_asr_timer == 0) {
-        multimediaStop(global_controller->multimedia, NULL, 0);
-        if (asrStartFile(global_controller->voice, NULL, "/tmp/apps.abnf", 0))
+        if (global_controller->music_playing && !global_controller->music_paused_for_asr) {
+            if (multimediaPause(global_controller->multimedia, NULL, 0))
+                global_controller->music_paused_for_asr = TRUE;
+        } else if (!global_controller->music_paused_for_asr) {
+            multimediaStop(global_controller->multimedia, NULL, 0);
+        }
+        if (asrStartFile(global_controller->voice, NULL, "/tmp/apps.abnf", 0)) {
             ledFade(global_controller->led, NULL, LED_ORANGE, FADE_PERIOD);
+            if (asr_ears_pose(&left, &right)) {
+                earsMove(global_controller->ears, NULL, left, 30, right, 30);
+                global_controller->asr_ears_moved = TRUE;
+            }
+        } else {
+            /* No session (one runs already, or no server answered): the music
+             * plays on now. */
+            listening_done(TRUE);
+        }
     }
     send_button(pm::ButtonCallback::LONG_START);
 }
@@ -467,6 +524,11 @@ static void multimedia_callback(DBusGProxy *proxy, int action, gpointer data)
     (void)proxy;
     (void)data;
     g_log(NULL, G_LOG_LEVEL_MESSAGE, "Received MultimediaEventCallback signal. action: %d", action);
+    /* Whether music plays, for the long press (pause rather than stop it). */
+    if (action == pm::MultimediaCallback::PLAY)
+        global_controller->music_playing = TRUE;
+    else if (action == pm::MultimediaCallback::STOP || action == pm::MultimediaCallback::PAUSE)
+        global_controller->music_playing = FALSE;
     if (!global_controller->platform_authenticated)
         return;
     if (!pm::MultimediaCallback_TypeAction_IsValid(action)) {
@@ -702,9 +764,10 @@ static void play_lang_sound(const char *key)
 
 /*
  * A recognition result (the long button press). When available, failures
- * play a sound; an <app> in the semantic part, scored above asr_threshold,
- * starts that application with the <par> instance. The platform always gets
- * the recognition.
+ * play a sound, unless the press paused music: it then plays on instead (a
+ * sound would replace it in the player); an <app> in the semantic part,
+ * scored above asr_threshold, stops that music and starts that application
+ * with the <par> instance. The platform always gets the recognition.
  */
 static void voice_asr_event(DBusGProxy *proxy, const char *uuid, const char *text, const char *semantic, int score,
                             gpointer data)
@@ -712,6 +775,8 @@ static void voice_asr_event(DBusGProxy *proxy, const char *uuid, const char *tex
     char threshold_default[4] = { 0 };
     char *lang = NULL;
     gboolean done = FALSE;
+    gboolean started = FALSE; /* an application was started */
+    gboolean quiet = global_controller->music_paused_for_asr; /* no failure sounds */
 
     (void)proxy;
     (void)data;
@@ -723,7 +788,8 @@ static void voice_asr_event(DBusGProxy *proxy, const char *uuid, const char *tex
         int threshold = atoi(threshold_text);
         lang = controller_get_config(global_controller, "lang", "en-US");
         if (g_strstr_len(text, -1, "<nomatch>") != NULL || g_strstr_len(text, -1, "<noinput>") != NULL) {
-            play_lang_sound("speech_no_match");
+            if (!quiet)
+                play_lang_sound("speech_no_match");
             done = TRUE;
         }
         if (g_strstr_len(text, -1, "<error_server_timeout>") != NULL) {
@@ -738,15 +804,23 @@ static void voice_asr_event(DBusGProxy *proxy, const char *uuid, const char *tex
             }
             g_log(NULL, G_LOG_LEVEL_DEBUG, "Received VoiceAsrEvent signal lang: %s", sound_lang);
             snprintf(path, sizeof path, "/usr/karotz/sounds/speech_server_timeout_%s.mp3", sound_lang);
-            multimediaPlay(global_controller->multimedia, NULL, path, 1);
+            if (!quiet)
+                multimediaPlay(global_controller->multimedia, NULL, path, 1);
             done = TRUE;
         }
         if (!done && global_controller->status.karotz != E_STATUS_KAROTZ_INTERACTIVE) {
             GString *app = extract_tag(semantic, "<app>");
             if (app == NULL) {
-                play_lang_sound("speech_not_understood");
+                if (!quiet)
+                    play_lang_sound("speech_not_understood");
             } else {
-                multimediaPlay(global_controller->multimedia, NULL, "/usr/karotz/sounds/acknowledge.mp3", 1);
+                if (score > threshold) {
+                    /* An application starts: the paused music stops first. */
+                    listening_done(FALSE);
+                    started = TRUE;
+                }
+                if (started || !quiet)
+                    multimediaPlay(global_controller->multimedia, NULL, "/usr/karotz/sounds/acknowledge.mp3", 1);
                 g_log(NULL, G_LOG_LEVEL_DEBUG, "ASR app: %s", app->str);
                 g_log(NULL, G_LOG_LEVEL_DEBUG, "ASR score: %d/%d", score, threshold);
                 if (score > threshold) {
@@ -768,14 +842,17 @@ static void voice_asr_event(DBusGProxy *proxy, const char *uuid, const char *tex
                     g_string_free(app, TRUE);
                     if (instance != NULL)
                         g_string_free(instance, TRUE);
-                } else {
+                } else if (!quiet) {
                     play_lang_sound("speech_not_understood");
                 }
             }
         }
         free(threshold_text); /* freed on every path */
+        if (!started)
+            listening_done(TRUE);
     } else {
         ledFade(global_controller->led, NULL, LED_OFF, FADE_PERIOD);
+        listening_done(FALSE);
     }
 
     if (!global_controller->platform_authenticated) {

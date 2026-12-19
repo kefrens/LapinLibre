@@ -16,11 +16,17 @@
 - The web server, its programs and the tag listener run as the user `web`, not as root. A fault in them no longer gives root on the rabbit. Only `reboot` keeps root for them, through BusyBox's setuid rules in `/etc/busybox.conf`. `setclock` now waits (28 s at most) for the clock that ntpd keeps set, with the same answer. The SSH page reads the keys' public parts that `sshd.sh` writes, and `sshd.sh` makes missing host keys before Dropbear starts. immortaldog passes the arguments after the program on to it.
 - At boot the start-up stops its own LED tool as soon as led-daemon is on the bus, and led-daemon goes on pulsing the nose cyan until the clock is set and the rabbit is ready.
 - A snapshot copies the camera's picture and leaves `/tmp/picture.jpg` in place: `/tmp` stays root's.
+- Speech recognition gets every sample of the microphone: voice-daemon sends 16 kHz audio and says so in the grammar's message (`AsrMsg.rate`), instead of every second byte (8 kHz, with the high frequencies folded back as noise). `asr_server.py` takes either rate; update it with the rabbit, or set `voice.conf` `[asr] rate=8000` to keep an older one, which voice-daemon then feeds filtered 8 kHz audio. A short read from the microphone is padded with mu-law silence (0xFF), not the loudest sample (0x00).
+- A long press while music plays pauses it instead of stopping it; the music plays on after the recognition (without the failure sound, which would replace it), unless an application starts.
 
 ### Added
 
 - The test speech-recognition server can recognise what is said (`asr_server.py --answer recognise`, `app_server.py --asr-answer recognise`): Parakeet TDT 0.6B v3 on the CPU, through sherpa-onnx (a new package of `tools/app-server`), in 25 European languages, with Silero VAD to find the end of the speech. It answers the grammar's alternative closest to what was said, or that nothing matched, or that nobody spoke. On the rabbit, a long press and "hello" starts the Hello application. `asr_server.py --fetch` gets the model files (about 640 MB).
 - The rabbit's recognition audio is now documented as it is: mu-law at 8000 samples a second (voice-daemon reads 16 kHz and sends every second byte), not 16 kHz.
+- The speech server streams a long text sentence by sentence: the rabbit starts to speak once the first sentence is made, instead of after the whole text. voice-daemon passes the speech to madplay as it arrives.
+- A long press interrupts the rabbit: whatever it says stops at once, also in an application (which still gets `LONG_START`).
+- `voice.conf` `[asr] gain` amplifies the microphone for recognition, in dB (-12 to 24, default 0).
+- `karotz.conf` `asr_ears` (`<left>,<right>`) gives the ears a pose while the rabbit listens after a long press. Off by default: the microphone hears the ear motors.
 
 ## v0.2.0 (2026-10-28)
 

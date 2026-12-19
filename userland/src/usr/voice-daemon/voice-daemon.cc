@@ -6,17 +6,22 @@
  * TTS: tts_speak(id, text, lang) forks a child that POSTs the text, wrapped
  * in SSML-style breaks, to the speech server configured for the language in
  * /usr/etc/conf/voice.conf ([tts] <lang>=<url>) and pipes the answer (MP3)
- * into "madplay -a 1.5 -". When the child ends, or tts_stop kills it,
+ * into "madplay -a 1.5 -" as it arrives, so a server that streams the speech
+ * is heard from its first piece. When the child ends, or tts_stop kills it,
  * tts_event(id, 4) is signalled, or tts_event(id, 2) when the child failed
  * (the speech couldn't be fetched). Only one text is spoken at a time.
  *
  * ASR: asr_start_string(uid, grammar, lang) and asr_start_file(uid, file)
  * connect over TCP to one of the recognition servers in [asr] (server<n>,
  * nbserver, port; the first one is picked at random, the next ones in turn
- * when a connection fails), send the grammar, then stream the microphone
- * (/dev/audio, OSS, mu-law 16 kHz mono; every second byte is sent, so the
- * server gets 8 kHz) from an idle callback until the
- * server answers. Every message on the socket is a 4-byte big-endian length
+ * when a connection fails), send the grammar and the audio's rate, then
+ * stream the microphone (/dev/audio, OSS, mu-law 16 kHz mono) from an idle
+ * callback until the server answers. [asr] rate=16000 (the default) sends
+ * every sample; rate=8000 (for a server that takes only 8 kHz) sends the
+ * mean of each pair of samples, a low-pass filter before the decimation so
+ * the voice's high frequencies don't fold back as noise. [asr] gain (in dB,
+ * -12 to 24, default 0) amplifies the microphone first: the rabbit's is
+ * quiet. Every message on the socket is a 4-byte big-endian length
  * followed by a serialized lapinlibre.asr.AsrMsg (asr-message.proto).
  * The answer becomes asr_event(uid, words, semantic, score), or
  * asr_event(uid, "<nomatch>", words, 2) when the server didn't recognise
@@ -75,9 +80,15 @@ using lapinlibre::asr::Response;
 #define ASR_CONNECT_TIMEOUT_S 5
 #define AUDIO_DEVICE "/dev/audio"
 
-/* Raw bytes read from /dev/audio per round; every second one is sent. */
+/* Raw bytes read from /dev/audio per round (128 ms at 16 kHz); all of them
+ * are sent at 16 kHz, half as many at 8 kHz. */
 #define AUDIO_READ_SIZE 2048
-#define AUDIO_CHUNK_SIZE 1024
+#define AUDIO_RATE 16000
+/* The microphone's gain in voice.conf [asr] gain, in dB. */
+#define ASR_GAIN_MIN_DB -12
+#define ASR_GAIN_MAX_DB 24
+/* A mu-law byte for silence (0x00 is the loudest negative sample). */
+#define MULAW_SILENCE 0xFF
 
 /* The status reported in tts_event (both for a finished and a stopped text). */
 #define TTS_EVENT_DONE 4
@@ -115,6 +126,8 @@ typedef struct {
     char *asr_grammar;
     char *asr_lang;
     char *asr_file;
+    int asr_rate;      /* [asr] rate: 16000 or 8000 samples a second */
+    unsigned char gain_table[256]; /* mu-law byte -> the same, with [asr] gain */
     int server_index;  /* the [asr] server<n> in use */
     int server_count;  /* nbserver */
     GKeyFile *conf;    /* voice.conf */
@@ -189,6 +202,10 @@ static void tts_child(const char *url, const char *text)
     player = popen("madplay -a 1.5 -", "w");
     if (player == NULL)
         exit(-1);
+    /* Unbuffered: each piece of the answer reaches madplay as it arrives (the
+     * speech server streams a long text sentence by sentence), not once a
+     * stdio buffer is full. */
+    setvbuf(player, NULL, _IONBF, 0);
     buffer = g_string_sized_new(40);
     g_string_assign(buffer, url);
     g_log(NULL, G_LOG_LEVEL_DEBUG, "tts url: %s", url);
@@ -301,11 +318,100 @@ static void asr_next_server(VoiceObject *self)
     g_log(NULL, G_LOG_LEVEL_DEBUG, "asrServer %s", self->asr_server);
 }
 
+/* --- speech recognition: the microphone's audio -------------------------- */
+
+/* The linear value (-32124 to 32124) of a G.711 mu-law byte. */
+static int mulaw_decode(unsigned char u)
+{
+    int x;
+
+    u = ~u;
+    x = (((u & 0x0F) << 3) + 0x84) << ((u >> 4) & 7);
+    return (u & 0x80) ? 0x84 - x : x - 0x84;
+}
+
+/* The G.711 mu-law byte of a linear value (clipped to -32635..32635). */
+static unsigned char mulaw_encode(int x)
+{
+    int sign = 0, exponent, mantissa;
+
+    if (x < 0) {
+        x = -x;
+        sign = 0x80;
+    }
+    if (x > 32635)
+        x = 32635;
+    x += 0x84;
+    for (exponent = 7; exponent > 0 && !(x & (0x4000 >> (7 - exponent))); exponent--) {
+    }
+    mantissa = (x >> (exponent + 3)) & 0x0F;
+    return (unsigned char)~(sign | (exponent << 4) | mantissa);
+}
+
+/*
+ * Read [asr] rate and gain, and make the gain's table: each mu-law byte
+ * decoded, multiplied by the gain, clipped and encoded again. A missing or
+ * unknown rate is 16000; the gain is clamped to its range.
+ */
+static void asr_audio_init(VoiceObject *self)
+{
+    GError *error = NULL;
+    int gain_db;
+    double factor;
+    int i;
+
+    self->asr_rate = g_key_file_get_integer(self->conf, "asr", "rate", NULL);
+    if (self->asr_rate != 8000)
+        self->asr_rate = AUDIO_RATE;
+    gain_db = g_key_file_get_integer(self->conf, "asr", "gain", &error);
+    if (error != NULL) {
+        gain_db = 0;
+        g_clear_error(&error);
+    }
+    if (gain_db < ASR_GAIN_MIN_DB)
+        gain_db = ASR_GAIN_MIN_DB;
+    if (gain_db > ASR_GAIN_MAX_DB)
+        gain_db = ASR_GAIN_MAX_DB;
+    /* 10^(dB/20), without libm's pow(): each step of 1 dB is a factor of 1.122. */
+    factor = 1.0;
+    for (i = 0; i < (gain_db < 0 ? -gain_db : gain_db); i++)
+        factor *= 1.1220184543;
+    if (gain_db < 0)
+        factor = 1.0 / factor;
+    for (i = 0; i < 256; i++)
+        self->gain_table[i] = gain_db == 0 ? (unsigned char)i
+                                           : mulaw_encode((int)(mulaw_decode((unsigned char)i) * factor));
+    g_log(NULL, G_LOG_LEVEL_DEBUG, "asr audio: %d samples a second, gain %d dB", self->asr_rate, gain_db);
+}
+
+/*
+ * The audio to send for `n` bytes read from /dev/audio at 16 kHz, with the
+ * gain applied, into `out` (room for `n` bytes); returns its length. At 8 kHz
+ * each pair of samples becomes their mean.
+ */
+static size_t asr_audio_convert(const VoiceObject *self, const unsigned char *raw, size_t n, unsigned char *out)
+{
+    size_t i;
+
+    if (self->asr_rate == AUDIO_RATE) {
+        for (i = 0; i < n; i++)
+            out[i] = self->gain_table[raw[i]];
+        return n;
+    }
+    for (i = 0; i < n / 2; i++) {
+        int a = mulaw_decode(self->gain_table[raw[2 * i]]);
+        int b = mulaw_decode(self->gain_table[raw[2 * i + 1]]);
+        out[i] = mulaw_encode((a + b) / 2);
+    }
+    return n / 2;
+}
+
 /* Read the [asr] settings. Returns 0, or 3 if there's no server. */
 static int asr_init(VoiceObject *self)
 {
     self->asr_socket = 0;
     self->asr_uid = g_string_sized_new(40);
+    asr_audio_init(self);
     self->asr_port = g_key_file_get_integer(self->conf, "asr", "port", NULL);
     g_log(NULL, G_LOG_LEVEL_DEBUG, "port %d", self->asr_port);
     self->server_count = g_key_file_get_integer(self->conf, "asr", "nbserver", NULL);
@@ -606,23 +712,21 @@ static gboolean asr_stream(gpointer data)
 {
     VoiceObject *self = (VoiceObject *)data;
     unsigned char raw[AUDIO_READ_SIZE];
-    unsigned char chunk[AUDIO_CHUNK_SIZE];
+    unsigned char chunk[AUDIO_READ_SIZE];
+    size_t length;
     AsrMsg *message;
     AsrMsg *answer = NULL;
     int ready;
-    int i;
 
     /* After a short or failed read the unread audio is silence, so no stale
      * stack bytes are sent as audio. */
     ssize_t n = read(self->audio_fd, raw, sizeof raw);
     if (n < 0)
         n = 0;
-    memset(raw + n, 0, sizeof raw - n);
-    /* Keep every second byte. */
-    for (i = 0; i < AUDIO_CHUNK_SIZE; i++)
-        chunk[i] = raw[i * 2];
+    memset(raw + n, MULAW_SILENCE, sizeof raw - n);
+    length = asr_audio_convert(self, raw, sizeof raw, chunk);
     message = new AsrMsg;
-    message->set_audio(chunk, sizeof chunk);
+    message->set_audio(chunk, length);
     asr_send(self->asr_socket, *message);
     delete message;
 
@@ -756,6 +860,7 @@ static void asr_connected(VoiceObject *self, int ret)
 
     message = new AsrMsg;
     message->set_grammar(text);
+    message->set_rate(self->asr_rate);
     asr_send(self->asr_socket, *message);
     delete message;
     self->asr_source = g_idle_add(asr_stream, self);

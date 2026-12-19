@@ -92,6 +92,9 @@ typedef struct {
     gboolean play_sounds;     /* /etc/conf/playsounds exists */
     gboolean sleeping;
     guint rfid_asr_timer;     /* while set, RFID and ASR don't start applications */
+    gboolean music_playing;   /* multimedia-daemon's last multi_callback was PLAY */
+    gboolean music_paused_for_asr; /* the long press paused it: resumed after the recognition */
+    gboolean asr_ears_moved;  /* the long press put the ears in karotz.conf's asr_ears pose */
     int platform_socket;      /* -1 when not connected */
     guint platform_watch;     /* the idle source polling platform_socket, 0 if none */
     int interactive_socket;

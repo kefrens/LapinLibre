@@ -479,8 +479,8 @@ multimedia-daemon plays music and records from the microphone. It has two back e
 
 voice-daemon speaks text (TTS) and recognises speech (ASR). It reads `/usr/etc/conf/voice.conf`.
 
-- TTS: `tts_speak` starts a child process. The child sends the text with an HTTP POST to the server for the language in `[tts]` (the key is the first two letters of `lang`, in lower case). It sends the answer (MP3) to `madplay -a 1.5 -`. Only one text is spoken at a time. The connection to the speech server must be made within 3 s; until it fails, the rabbit counts as speaking.
-- ASR: `asr_start_string` and `asr_start_file` connect over TCP to a server in `[asr]` (`server0` and up, `nbserver`, `port`). The first server is chosen at random, the next ones in turn when a connection fails. The daemon sends the grammar, then the microphone until the server answers: it reads `/dev/audio` (mu-law, 16 kHz, mono) and sends every second byte, so the server gets mu-law at 8000 samples a second. Each message on the socket is a 4-byte big-endian length and a `lapinlibre.asr.AsrMsg` (`userland/proto/asr-message.proto`). A connection to a TTS or an ASR server has a time limit.
+- TTS: `tts_speak` starts a child process. The child sends the text with an HTTP POST to the server for the language in `[tts]` (the key is the first two letters of `lang`, in lower case). It sends the answer (MP3) to `madplay -a 1.5 -` as it arrives (the pipe is unbuffered), so speech that the server streams starts with its first piece. Only one text is spoken at a time. The connection to the speech server must be made within 3 s; until it fails, the rabbit counts as speaking.
+- ASR: `asr_start_string` and `asr_start_file` connect over TCP to a server in `[asr]` (`server0` and up, `nbserver`, `port`). The first server is chosen at random, the next ones in turn when a connection fails. The daemon sends the grammar with the audio's rate (`AsrMsg.rate`), then the microphone until the server answers: it reads `/dev/audio` (mu-law, 16 kHz, mono). With `[asr] rate=16000` (the default) it sends every sample. With `rate=8000`, for a speech-recognition server older than this field, it sends the mean of each pair of samples (a low-pass filter before it drops half of them, so the voice's high frequencies don't fold back as noise). `[asr] gain`, in dB from -12 to 24 (default 0), amplifies the microphone first; the rabbit's is quiet. Each message on the socket is a 4-byte big-endian length and a `lapinlibre.asr.AsrMsg` (`userland/proto/asr-message.proto`). A connection to a TTS or an ASR server has a time limit.
 
 | Method | Arguments (in) | Out | What it does |
 |---|---|---|---|
@@ -726,9 +726,10 @@ The controller starts a hosted application with one line to karotzVM: `<apiKey> 
 | `click`, `dclick` | Sends `buttonCallback` `SIMPLE` or `DOUBLE`. |
 | `tclick` | Resets the rabbit. If it was asleep, plays `wakeup.mp3` and wakes up. Goes to AVAILABLE, ears to 14, nose green. |
 | `mclick` | With 4 clicks, writes the IP address, the MAC address and the flash use to the log. Sends `buttonCallback` `MULTIPLE`. |
-| `lclick_start`, when AVAILABLE | Stops the sound, starts recognition with the grammar file `/tmp/apps.abnf` and fades the nose to orange. Sends `LONG_START`. |
+| `lclick_start`, when AVAILABLE or INTERACTIVE | Stops the speech at once (`tts_stop`): a long press interrupts the rabbit, also in an application, which still gets `LONG_START` and the speech's end event. |
+| `lclick_start`, when AVAILABLE | Pauses the music if it plays (the controller follows `multi_callback`), else stops the sound. Starts recognition with the grammar file `/tmp/apps.abnf` and fades the nose to orange. With `asr_ears` in `karotz.conf` (`<left>,<right>`, for example `14,10`), moves the ears to that pose while it listens, and back to 14 after; without it the ears stay still, because the microphone hears their motors. If the recognition can't start, the music plays on at once. Sends `LONG_START`. |
 | `lclick_stop` | Sends `LONG_STOP`. |
-| `asr_event`, when AVAILABLE | For `<nomatch>` or `<noinput>`, plays `speech_no_match`. For `<error_server_timeout>`, plays `speech_server_timeout_fr-FR.mp3` (French) or `speech_server_timeout_en-GB.mp3`. Else, if the semantic has `<app>`, plays `acknowledge.mp3` and, when the score is above `asr_threshold` (default 30), starts the `<app>` application with the `<par>` instance and the trigger `ASR;<text>;<semantic>` (spaces become `_`). Else plays `speech_not_understood`. Then sends `asrCallback`. |
+| `asr_event`, when AVAILABLE | For `<nomatch>` or `<noinput>`, plays `speech_no_match`. For `<error_server_timeout>`, plays `speech_server_timeout_fr-FR.mp3` (French) or `speech_server_timeout_en-GB.mp3`. Else, if the semantic has `<app>`, plays `acknowledge.mp3` and, when the score is above `asr_threshold` (default 30), starts the `<app>` application with the `<par>` instance and the trigger `ASR;<text>;<semantic>` (spaces become `_`). Else plays `speech_not_understood`. When the long press paused music, none of these failure sounds plays (it would replace the music in the player): the music plays on instead; an application that starts stops it first. Then sends `asrCallback`. |
 | `schedule_event` | An application's schedule starts the application (hosted) or sends `scheduleEvent` (other). A one-time schedule is then forgotten. `E_STATUS_KAROTZ_WAKEUP` plays `wakeup.mp3` and stops the controller with status 1; immortaldog starts it again. `E_STATUS_KAROTZ_SLEEP` goes to SLEEP. |
 | `incoming_call` | Gives the call to the k2k application in karotzVM. |
 
@@ -907,9 +908,9 @@ The settings are in `/usr/etc/conf` (also `/etc/conf`). The install writes most 
 
 | File | Contents | Read by |
 |---|---|---|
-| `karotz.conf` | `[karotz]`: `ip_server`, `port_server`, `url_update`, `url_app`, `domain_app`, `lang`, `asr_threshold`. `[k2k]`: `sipDomain`, `stunServer`. | controller (which also writes `lang`), k2k-daemon, the web API |
+| `karotz.conf` | `[karotz]`: `ip_server`, `port_server`, `url_update`, `url_app`, `domain_app`, `lang`, `asr_threshold`, `asr_ears`. `[k2k]`: `sipDomain`, `stunServer`. | controller (which also writes `lang`), k2k-daemon, the web API |
 | `account.conf` | `[account]`: `id`, `pwd`, the platform login. | controller (through `/tmp/account.conf`), k2k-daemon |
-| `voice.conf` | `[tts]`: one URL per language (`en`, `fr`, `de`, `es`, `it`, `nl`, `pt`). `[asr]`: `nbserver`, `server0`..., `port`. | voice-daemon, the web API |
+| `voice.conf` | `[tts]`: one URL per language (`en`, `fr`, `de`, `es`, `it`, `nl`, `pt`). `[asr]`: `nbserver`, `server0`..., `port`, and optionally `rate` (16000 or 8000) and `gain` (dB). | voice-daemon, the web API |
 | `karotz-player.conf` | `input=file=/tmp/karotz-player.ctrl`, `idle=no`. | karotz-player (from multimedia-daemon) |
 | `playsounds` | A flag file: when it exists, the button tones and the controller's sounds play. | controller, dbus_watcher; written by `S40lapinlibre` (first boot) and the controller (from the platform's `playsounds`) |
 | `rfid_conf.xml` | `writeInTag` and the `block7` codes. | rfid-daemon |

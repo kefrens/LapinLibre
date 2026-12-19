@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
 """tools/app-server/asr_server.py's recognition ("recognise"): the mu-law audio, the upsampling, the
 match of the words heard to the grammar's alternatives, and whole sessions through Parakeet v3 and
-Silero VAD over TCP, played as voice-daemon plays them (8 kHz mu-law in 1024-byte chunks, with the
-speech of the model's own test recordings in German, English, Spanish and French).
+Silero VAD over TCP, played as voice-daemon plays them (16 kHz mu-law in 2048-byte chunks, or 8 kHz
+in 1024-byte chunks as older daemons and voice.conf [asr] rate=8000 send it, with the speech of the
+model's own test recordings in German, English, Spanish and French), and the rate a session's audio
+is taken at.
 
 The sessions need sherpa-onnx (tools/app-server's environment) and the model files
 (asr_server.py --fetch); without them those tests are skipped. From tools/app-server:
@@ -13,6 +15,7 @@ The sessions need sherpa-onnx (tools/app-server's environment) and the model fil
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -43,12 +46,12 @@ def mulaw_byte(x):
     return ~(sign | exp << 4 | (x >> (exp + 3)) & 0x0F) & 0xFF
 
 
-def rabbit_audio(path):
-    """A WAV as voice-daemon would send it: 8000 samples a second (each the nearest), mu-law."""
+def rabbit_audio(path, out_rate=8000):
+    """A WAV as voice-daemon would send it: `out_rate` samples a second (each the nearest), mu-law."""
     with wave.open(str(path)) as w:
         rate = w.getframerate()
         pcm = struct.unpack(f"<{w.getnframes()}h", w.readframes(w.getnframes()))
-    return bytes(mulaw_byte(pcm[int(i * rate / 8000)]) for i in range(int(len(pcm) * 8000 / rate)))
+    return bytes(mulaw_byte(pcm[int(i * rate / out_rate)]) for i in range(int(len(pcm) * out_rate / rate)))
 
 
 SILENCE = bytes([0xFF]) * 8000  # one second of mu-law zeros
@@ -88,6 +91,53 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(asr_server.similarity("", "hello"), 0.0)
 
 
+class RateTest(unittest.TestCase):
+    """The rate the grammar's message gives (AsrMsg.rate, field 4) is the rate the session's audio is
+    taken and kept at; a session without one (an older voice-daemon) is 8 kHz. No model needed."""
+
+    def setUp(self):
+        self.keep = tempfile.TemporaryDirectory()
+        self.server = asr_server.asr_server("127.0.0.1", 0, "first", keep=self.keep.name)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.keep.cleanup()
+
+    def kept_rate(self, first_message, seconds=2):
+        """Send the first message, then `seconds` of silence at 16 kHz, read the answer, hang up:
+        the frame rate of the WAV the server kept."""
+        with socket.create_connection(("127.0.0.1", self.server.server_address[1]), timeout=10) as sock:
+            def send(payload):
+                sock.sendall(struct.pack(">I", len(payload)) + payload)
+            send(first_message)
+            for _ in range(seconds * 16000 // 2048 + 1):
+                send(asr_server.length_field(2, bytes([0xFF]) * 2048))
+            # The answer comes with the first chunk AFTER_S after the audio started.
+            time.sleep(asr_server.AFTER_S + 0.1)
+            send(asr_server.length_field(2, bytes([0xFF]) * 2048))
+            sock.recv(4096)
+        deadline = time.time() + 5
+        wav = Path(self.keep.name) / "asr-last.wav"
+        while not wav.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.1)
+        with wave.open(str(wav)) as w:
+            return w.getframerate()
+
+    def test_16_khz_when_the_daemon_says_so(self):
+        grammar = asr_server.length_field(1, b"public $App = hello;")
+        self.assertEqual(self.kept_rate(grammar + asr_server.varint(4 << 3) + asr_server.varint(16000)), 16000)
+
+    def test_8_khz_without_a_rate(self):
+        self.assertEqual(self.kept_rate(asr_server.length_field(1, b"public $App = hello;")), 8000)
+
+    def test_an_unknown_rate_is_8_khz(self):
+        grammar = asr_server.length_field(1, b"public $App = hello;")
+        self.assertEqual(self.kept_rate(grammar + asr_server.varint(4 << 3) + asr_server.varint(44100)), 8000)
+
+
 def recogniser_or_skip():
     try:
         return asr_server.Recogniser()
@@ -110,21 +160,25 @@ class SessionTest(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
 
-    def session(self, grammar, audio):
-        """The grammar, then the audio in 1024-byte chunks (then silence) until answered: the answer's
-        fields, and the seconds of audio sent before it."""
+    def session(self, grammar, audio, rate=8000):
+        """The grammar (with the rate, at 16 kHz), then the audio in 128 ms chunks (then silence)
+        until answered: the answer's fields, and the seconds of audio sent before it."""
         sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        chunk = rate * 128 // 1000
         with sock:
             def send(payload):
                 sock.sendall(struct.pack(">I", len(payload)) + payload)
-            send(asr_server.length_field(1, grammar.encode()))
-            audio += SILENCE * 12
+            first = asr_server.length_field(1, grammar.encode())
+            if rate != 8000:
+                first += asr_server.varint(4 << 3) + asr_server.varint(rate)
+            send(first)
+            audio += bytes([0xFF]) * rate * 12
             sock.setblocking(False)
             answer, sent = b"", 0
             deadline = time.time() + 60
             while time.time() < deadline and sent < len(audio):
-                send(asr_server.length_field(2, audio[sent:sent + 1024]))
-                sent += 1024
+                send(asr_server.length_field(2, audio[sent:sent + chunk]))
+                sent += chunk
                 try:
                     answer += sock.recv(4096)
                 except BlockingIOError:
@@ -138,7 +192,7 @@ class SessionTest(unittest.TestCase):
                 answer += sock.recv(4096)
         message = answer[4:4 + struct.unpack(">I", answer[:4])[0]]
         response = next(v for n, _, v in asr_server.fields(message) if n == 3)
-        return {n: v for n, _, v in asr_server.fields(response)}, sent / 8000
+        return {n: v for n, _, v in asr_server.fields(response)}, sent / rate
 
     def grammar(self, alternatives):
         return ("#ABNF 1.0 UTF-8;\r\nlanguage en-US;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\n"
@@ -154,6 +208,13 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual(fields[3].decode(), SENTENCES[lang])
                 self.assertEqual(fields[4].decode(), f"<app>{lang}</app>")
                 self.assertGreaterEqual(fields[2], 80)
+
+    def test_16_khz_audio_answers_too(self):
+        # A current voice-daemon's audio: every sample the microphone gives, no upsampling.
+        alternatives = [f"{s} {{<app>{lang}</app>}}" for lang, s in SENTENCES.items()] + ["good night"]
+        audio = rabbit_audio(TEST_WAVS / "fr.wav", 16000)
+        fields, _ = self.session(self.grammar(alternatives), bytes([0xFF]) * 16000 + audio, rate=16000)
+        self.assertEqual((fields[1], fields[4].decode()), (1, "<app>fr</app>"))
 
     def test_the_end_of_the_speech_comes_after_the_silence(self):
         # The detector reports the speech once SILENCE_END_S of silence follows it, not before the

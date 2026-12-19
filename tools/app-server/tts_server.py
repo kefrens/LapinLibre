@@ -22,6 +22,13 @@ then encodes it to MP3, in-process with the lameenc package when it is
 installed (uv sync in this folder, see pyproject.toml), otherwise with the
 ffmpeg command. Runs natively on Windows as well as in WSL.
 
+A text of several sentences is streamed: the first sentence is synthesised,
+encoded and sent at once, the next ones are synthesised while it plays, each
+sent as soon as it is ready (MP3 frames follow one another, so madplay plays
+the pieces as one stream). The rabbit starts speaking after the first
+sentence's synthesis, not the whole text's. The answer has no
+Content-Length: it ends when the connection closes.
+
     python3 tts_server.py [--listen 0.0.0.0] [--port 8081] [--engine auto|kokoro|espeak|windows] [--models DIR]
     python3 tts_server.py --selftest      # synthesise one sentence, check the MP3
 
@@ -36,6 +43,7 @@ import base64
 import hashlib
 import html
 import io
+import queue
 import re
 import shutil
 import subprocess
@@ -205,20 +213,84 @@ def to_mp3(wav):
     return r.stdout
 
 
+# Where a text is cut into the pieces that are streamed: after a sentence's end (. ! ? and the
+# ellipsis, then a space), and a piece shorter than SHORT_PIECE characters goes with the next one,
+# so a short "Oui." or "M. Dupont" doesn't make its own piece (Kokoro's intonation is better on a
+# whole sentence, and every piece costs a synthesis).
+SENTENCE_END = re.compile(r"(?<=[.!?\u2026])\s+")
+SHORT_PIECE = 40
+# The texts kept, answered at once when asked again.
+CACHE_SIZE = 200
+
+
+def pieces(text):
+    """The text cut into the pieces that are synthesised and sent one after the other."""
+    out = []
+    for part in SENTENCE_END.split(text.strip()):
+        if out and len(out[-1]) < SHORT_PIECE:
+            out[-1] += " " + part
+        else:
+            out.append(part)
+    return [p for p in out if p.strip()] or [text]
+
+
 class Speech:
     def __init__(self, engine):
         self.engine, self.cache, self.lock = engine, {}, threading.Lock()
 
     def mp3(self, text, lang):
+        """The whole text's MP3, and the voice."""
+        voice, out = "", b""
+        for piece, voice in self.stream(text, lang):
+            out += piece
+        return out, voice
+
+    def stream(self, text, lang):
+        """(MP3 piece, voice) for each piece of the text, each as soon as it is made: the next piece
+        is synthesised in a thread while the one before is sent. The first piece's failure raises;
+        a later one's ends the stream early. Closing the generator (the rabbit hung up) stops the
+        synthesis after the piece in progress. The whole MP3 is kept once every piece is made."""
         key = (text, lang)
         with self.lock:
             if key in self.cache:
-                return self.cache[key], "cached"
-        wav, voice = self.engine(text, lang)
-        mp3 = to_mp3(wav)
+                yield self.cache[key], "cached"
+                return
+        parts = pieces(text)
+        ready, stop = queue.Queue(), threading.Event()
+
+        def make():
+            for part in parts:
+                if stop.is_set():
+                    return
+                try:
+                    wav, voice = self.engine(part, lang)
+                    ready.put((to_mp3(wav), voice))
+                except (subprocess.CalledProcessError, OSError, RuntimeError) as e:
+                    ready.put(e)
+                    return
+            ready.put(None)
+
+        threading.Thread(target=make, daemon=True).start()
+        made, first = [], True
+        try:
+            while True:
+                item = ready.get()
+                if item is None:
+                    break
+                if isinstance(item, Exception):
+                    if first:
+                        raise item
+                    log(f"{lang}: synthesis failed after {len(made)} of {len(parts)} pieces ({item})")
+                    return
+                first = False
+                made.append(item[0])
+                yield item
+        finally:
+            stop.set()
         with self.lock:
-            self.cache[key] = mp3
-        return mp3, voice
+            if len(self.cache) >= CACHE_SIZE:
+                self.cache.pop(next(iter(self.cache)))
+            self.cache[key] = b"".join(made)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -229,18 +301,34 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
         text = plain_text(body)
         started = time.time()
+        stream = self.speech.stream(text, lang)
         try:
-            mp3, voice = self.speech.mp3(text, lang)
-        except (subprocess.CalledProcessError, OSError, RuntimeError) as e:
+            piece, voice = next(stream)
+        except (subprocess.CalledProcessError, OSError, RuntimeError, StopIteration) as e:
             log(f"{lang}: {text!r}: synthesis failed ({e})")
             self.send_error(500)
             return
-        log(f"{lang}: {text!r} -> {len(mp3)} bytes ({voice}, {time.time() - started:.1f} s)")
+        first = time.time() - started
+        # No Content-Length: the answer ends when the connection closes (HTTP/1.0).
         self.send_response(200)
         self.send_header("Content-Type", "audio/mpeg")
-        self.send_header("Content-Length", str(len(mp3)))
+        self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(mp3)
+        sent, count = 0, 0
+        try:
+            while True:
+                self.wfile.write(piece)
+                self.wfile.flush()
+                sent, count = sent + len(piece), count + 1
+                piece, voice = next(stream)
+        except StopIteration:
+            pass
+        except OSError:
+            log(f"{lang}: the rabbit hung up after {count} pieces")
+        finally:
+            stream.close()
+        log(f"{lang}: {text!r} -> {sent} bytes in {count} pieces ({voice}, first after {first:.1f} s, "
+            f"all after {time.time() - started:.1f} s)")
 
     def log_message(self, format, *args):
         pass
@@ -292,8 +380,9 @@ def main():
     except (RuntimeError, OSError) as e:
         sys.exit(f"tts_server: {e}")
     if a.selftest:
-        mp3, voice = Handler.speech.mp3(plain_text('<s><break time="200ms" />Hello from the rabbit.<break time="150ms" /></s>'), "en")
-        ok = is_mp3(mp3) and len(mp3) > 2000
+        text = "Hello from the rabbit. This second sentence is streamed after the first one, as it is ready."
+        mp3, voice = Handler.speech.mp3(plain_text(f'<s><break time="200ms" />{text}<break time="150ms" /></s>'), "en")
+        ok = is_mp3(mp3) and len(mp3) > 4000
         print(f"{'OK' if ok else 'FAIL'}: {len(mp3)} bytes of MP3 ({voice})")
         sys.exit(0 if ok else 1)
     log(f"speech server on {a.listen}:{a.port}")

@@ -168,6 +168,7 @@ conn 1: id: "<u46>" | correlationId: "tts-uuid" | interactiveId: "ia-1" | event 
 conn 1: id: "<u>" | interactiveId: "ia-1" | k2kCallback { |   type: BEGINNING |   correspondant: "sip:friend" | }
 conn 1: id: "<u>" | interactiveId: "ia-1" | serialCallback { |   readline { |     port: "/dev/ttyUSB0" |     data: "hello" |   } | }
 conn 1: id: "<u>" | interactiveId: "ia-1" | dock { |   status: 1 |   change: 2 | }
+call Voice tts_stop("", 0)
 call Led fade("", "000000", 100)
 == application connection: 2
 == an application's ping on its own connection
@@ -186,6 +187,17 @@ vm killall
 vm start --app_folder=/usr/karotz/apps
 == a ping once stopped
 conn 2: id: "<u49>" | correlationId: "a-ping2" | interactiveId: "ia-1" | response { |   code: ERROR | }
+== a long press while music plays: paused, then resumed
+conn 1: id: "<u>" | multimediaCallback { |   action: PLAY | }
+conn 1: id: "<u>" | buttonCallback { |   type: LONG_START | }
+conn 1: id: "<u>" | buttonCallback { |   type: LONG_STOP | }
+conn 1: id: "<u50>" | correlationId: "asr-music" | asrCallback { |   recognition { |     text: "<nomatch>" |     confident: 2 |     semantic: "<semantic></semantic>" |   } | }
+call Voice tts_stop("", 0)
+call Multimedia pause("", 0)
+call Voice asr_start_file("", "/tmp/apps.abnf", 0)
+call Led fade("", "FFA500", 100)
+call Led pulse("", "00FF00", "000000", 1600, -1)
+call Multimedia resume("", 0)
 == the tag listener asks: has_tag_app('string:e0040100c0ffee42',): boolean true ; start_tag_app('string:e0040100c0ffee42', 'string:content', 'int32:3', 'int32:1', 'int32:4', 'int32:2'): boolean true
 == at once again: has_tag_app('string:e0040100c0ffee42',): boolean true ; start_tag_app('string:e0040100c0ffee42', 'string:content', 'int32:3', 'int32:1', 'int32:4', 'int32:2'): boolean false
 == the configured RFID tag while available
@@ -198,7 +210,7 @@ conn 1: id: "<u>" | rfidCallback { |   id: "d002ffffffffffff" |   content: "cont
 conn 1: id: "<u>" | buttonCallback { |   type: SIMPLE | }
 conn 1: id: "<u>" | buttonCallback { |   type: DOUBLE | }
 == interactive start with a 1 s ttl
-conn 1: id: "<u50>" | correlationId: "p-start2" | interactiveId: "ia-2" | response { |   code: OK | }
+conn 1: id: "<u51>" | correlationId: "p-start2" | interactiveId: "ia-2" | response { |   code: OK | }
 call Multimedia stop("", 0)
 call Voice tts_stop("", 0)
 call Voice asr_stop("", 0)
@@ -216,7 +228,7 @@ call Ears move("", 14, 30, 14, 30)
 vm killall
 vm start --app_folder=/usr/karotz/apps
 == system commands (no answers)
-conn 1: id: "<u51>" | correlationId: "p-after-system" | karotzinfo_response { |   infos { |     key: "mac_address" |     value: "00:0f:3d:12:34:56" |   } |   infos { |     key: "set_hard_drive_size" |     value: "<n>" |   } |   infos { |     key: "set_hard_drive_used" |     value: "<n>" |   } |   infos { |     key: "ip_address" |     value: "10.9.0.2" |   } |   infos { |     key: "lang" |     value: "fr-FR" |   } | }
+conn 1: id: "<u52>" | correlationId: "p-after-system" | karotzinfo_response { |   infos { |     key: "mac_address" |     value: "00:0f:3d:12:34:56" |   } |   infos { |     key: "set_hard_drive_size" |     value: "<n>" |   } |   infos { |     key: "set_hard_drive_used" |     value: "<n>" |   } |   infos { |     key: "ip_address" |     value: "10.9.0.2" |   } |   infos { |     key: "lang" |     value: "fr-FR" |   } | }
 conn 1: id: "<u>" | karotzinfo_response { |   infos { |     key: "mac_address" |     value: "00:0f:3d:12:34:56" |   } |   infos { |     key: "set_hard_drive_size" |     value: "<n>" |   } |   infos { |     key: "set_hard_drive_used" |     value: "<n>" |   } |   infos { |     key: "ip_address" |     value: "10.9.0.2" |   } |   infos { |     key: "lang" |     value: "fr-FR" |   } | }
 == the platform drops the connection
 conn 1: <closed>
@@ -233,21 +245,21 @@ vm killall
 vm start --app_folder=/usr/karotz/apps
 == reconnected: True
 == authentication again
-conn 3: id: "<u52>" | correlationId: "p-auth2" | authenticationResponse { |   login: "rabbit-id" |   authentication: "11892f112c0dccfc21c7e9751d802398" | }
+conn 3: id: "<u53>" | correlationId: "p-auth2" | authenticationResponse { |   login: "rabbit-id" |   authentication: "11892f112c0dccfc21c7e9751d802398" | }
 == time zone Europe/Kiev
-conn 3: id: "<u53>" | correlationId: "p-zone0" | response { |   code: ERROR | }
+conn 3: id: "<u54>" | correlationId: "p-zone0" | response { |   code: ERROR | }
 call Scheduler delete_all_entry()
 /etc/TZ: b'EET-2EEST,M3.5.0/3,M10.5.0/4\n'
 == time zone Europe/Kyiv
-conn 3: id: "<u54>" | correlationId: "p-zone1" | response { |   code: ERROR | }
+conn 3: id: "<u55>" | correlationId: "p-zone1" | response { |   code: ERROR | }
 call Scheduler delete_all_entry()
 /etc/TZ: b'EET-2EEST,M3.5.0/3,M10.5.0/4\n'
 == time zone America/Sao_Paulo
-conn 3: id: "<u55>" | correlationId: "p-zone2" | response { |   code: ERROR | }
+conn 3: id: "<u56>" | correlationId: "p-zone2" | response { |   code: ERROR | }
 call Scheduler delete_all_entry()
 /etc/TZ: b'<-03>3\n'
 == time zone Europe/Paris
-conn 3: id: "<u56>" | correlationId: "p-zone3" | response { |   code: ERROR | }
+conn 3: id: "<u57>" | correlationId: "p-zone3" | response { |   code: ERROR | }
 call Scheduler delete_all_entry()
 /etc/TZ: b'CET-1CEST,M3.5.0,M10.5.0/3\n'
 == files
@@ -280,6 +292,10 @@ com.mindscape.karotz.KarotzInterface.readline(string "/dev/ttyUSB0", string "hel
 com.mindscape.karotz.KarotzInterface.status(int32 1, int32 2)
 com.mindscape.karotz.KarotzInterface.karotz_status_changed(int32 22)
 com.mindscape.karotz.KarotzInterface.karotz_status_changed(int32 16)
+com.mindscape.karotz.KarotzInterface.multi_callback(int32 1)
+com.mindscape.karotz.KarotzInterface.lclick_start()
+com.mindscape.karotz.KarotzInterface.lclick_stop()
+com.mindscape.karotz.KarotzInterface.asr_event(string "asr-music", string "<nomatch>", string "", int32 2)
 com.mindscape.karotz.KarotzInterface.tag_in(string "e0040100c0ffee42", string "content", int32 3, int32 1, int32 4, int32 2)
 com.mindscape.karotz.KarotzInterface.tag_in(string "d002ffffffffffff", string "content", int32 3, int32 1, int32 4, int32 2)
 com.mindscape.karotz.KarotzInterface.click()

@@ -27,55 +27,64 @@ fake servers ready: True
 [ok] asr_start_string('string:s-ok', 'string:bonjour lapin | au revoir', 'string:fr-FR', 'int32:0'): boolean true
   server: asr: connection (mode ok)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage fr-FR;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = bonjour lapin | au revoir;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [ok-empty] asr_start_string('string:s-ok-empty', 'string:', 'string:', 'int32:0'): boolean true
   server: asr: connection (mode ok-empty)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage ;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = ;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [nomatch-words] asr_start_string('string:s-nmw', 'string:http://example.com/g.grxml', 'string:en', 'int32:0'): boolean true
   server: asr: connection (mode nomatch-words)
   server: asr: grammar 'http://example.com/g.grxml'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [nomatch] asr_start_string('string:s-nm', 'string:xhttp: not quite', 'string:de-DE', 'int32:0'): boolean true
   server: asr: connection (mode nomatch)
   server: asr: grammar 'xhttp: not quite'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [timeout] asr_start_string('string:s-to', 'string:0123456789http', 'string:es', 'int32:0'): boolean true
   server: asr: connection (mode timeout)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage es;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = 0123456789http;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [no-code] asr_start_file('string:s-nc', 'string:/tmp/karotz-voice-grammar-<pid>.abnf', 'int32:0'): boolean true
   server: asr: connection (mode no-code)
   server: asr: grammar '#ABNF 1.0 UTF-8;\nroot $x;\n$x = word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | word | end;\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [no-response] asr_start_string('string:s-nr', 'string:a', 'string:en-US', 'int32:0'): boolean true
   server: asr: connection (mode no-response)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage en-US;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = a;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [garbage] asr_start_string('string:s-gb', 'string:b', 'string:en-US', 'int32:0'): boolean true
   server: asr: connection (mode garbage)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage en-US;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = b;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 [close] asr_start_string('string:s-cl', 'string:c', 'string:en-US', 'int32:0'): boolean true
   server: asr: connection (mode close)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage en-US;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = c;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: hanging up
 -- a grammar file that can't be read
 asr_start_file('string:s-nofile', 'string:/nonexistent/grammar.abnf', 'int32:0'): boolean false
@@ -89,7 +98,8 @@ asr_stop('string:whatever', 'int32:0'): boolean true
 asr_stop('string:again', 'int32:0'): boolean true
   server: asr: connection (mode hold)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage en;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = yes | no;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: closed by the daemon
 -- /dev/audio missing
 asr_start_string('string:s-noaudio', 'string:x', 'string:fr', 'int32:0'): boolean false
@@ -99,7 +109,8 @@ asr_start_string('string:s-noaudio', 'string:x', 'string:fr', 'int32:0'): boolea
 asr_start_string('string:s-last', 'string:fin', 'string:fr', 'int32:0'): boolean true
   server: asr: connection (mode ok)
   server: asr: grammar '#ABNF 1.0 UTF-8;\r\nlanguage fr;\r\nmode voice;\r\ntag-format <semantics/1.0>;\r\nroot $App;\r\npublic $App = fin;\r\n'
-  server: asr: audio chunk of 1024 bytes
+  server: asr: field 4 16000
+  server: asr: audio chunk of 2048 bytes
   server: asr: answered
   server: asr: closed by the daemon
 -- tts (the daemon aborts here under qemu)
