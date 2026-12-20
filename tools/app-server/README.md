@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # app-server: a local platform for the rabbit
 
-The app server is the platform server for the rabbit. You run it on your own computer. The rabbit's controller connects to it and gets its applications, schedules and commands from it. The folder also has the speech server (`tts_server.py`), the speech-recognition server (`asr_server.py`), the control tool (`appctl.py`) and the REST API (`rest_api.py`).
+The app server is the platform server for the rabbit. You run it on your own computer. The rabbit's controller connects to it and gets its applications, schedules and commands from it. The folder also has the speech server (`tts_server.py`), the speech-recognition server (`asr_server.py`), the control tool (`appctl.py`), the REST API (`rest_api.py`) and a console in the browser (`admin.py`, `admin/`, at `http://127.0.0.1:8080/admin`).
 
 The full documentation is in [docs/app-server.md](../../docs/app-server.md): how to install and start it, every option and command, the settings file, the applications folder, the ports and the security notes.
 
@@ -23,4 +23,4 @@ uv run python asr_server.py --fetch
 uv run python app_server.py --apps example-apps --settings settings.example.json --asr-port 8443 --asr-answer recognise
 ```
 
-The server has no authentication. Run it on your own machine, on a trusted network.
+Without a `token` in its settings, the server has no authentication. Run it on your own machine, on a trusted network.

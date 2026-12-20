@@ -135,6 +135,7 @@ class MessageStore:
 
     def __init__(self, settings):
         self.me = settings.get("rabbit", {"firstname": "my", "lastname": "rabbit", "uuid": "rabbit"})
+        self.source = json.dumps(settings.get("messages", []), sort_keys=True)  # what it was made from
         self.messages = [dict(m) for m in settings.get("messages", [])]
         self.lock = threading.Lock()
 
@@ -453,6 +454,7 @@ class HttpHandler(BaseHTTPRequestHandler):
     uploads = None
     rest = None                 # rest_api.RestApi: /api/karotz/<action>
     access = None               # Access: with a token, who may use this port
+    admin = None                # admin.Admin: the console at /admin, with its own access rule
 
     def refused(self, query):
         """With a token, a client that isn't the rabbit and gives no token gets 401."""
@@ -472,6 +474,8 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
+        if self.admin is not None and self.admin.handle(self, "GET", path, query):
+            return
         if self.refused(query):
             return
         if path.startswith("/api/karotz/") and self.rest is not None:
@@ -506,9 +510,15 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path, _, query = self.path.partition("?")
+        length = int(self.headers.get("Content-Length") or 0)
+        if self.admin is not None and (path == "/admin" or path.startswith("/admin/")):
+            if length > 256 * 1024:
+                self.reply(413, "too large\n")
+                return
+            self.admin.handle(self, "POST", path, query, self.rfile.read(length) if length else b"")
+            return
         if self.refused(query):
             return
-        length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
         if path == "/log":
             APP_REPORTS.add(body.decode(errors="replace"))
@@ -606,6 +616,14 @@ class Platform:
             while msg_id not in self.replies and time.time() < deadline:
                 self.lock.wait(deadline - time.time())
             return self.replies.pop(msg_id, None)
+
+    def renew_store(self):
+        """After a reload: the message store again from the settings only when their "messages"
+        changed, so the messages added, read or deleted since the start stay as they are."""
+        if json.dumps(self.apps.settings.get("messages", []), sort_keys=True) != self.store.source:
+            self.store = MessageStore(self.apps.settings)
+        else:
+            self.store.me = self.apps.settings.get("rabbit", self.store.me)
 
     def push_configuration(self):
         self.send(self.apps.config_text())
@@ -802,7 +820,7 @@ class Platform:
             return "authentication token sent"
         if cmd == "reload":
             self.apps.reload()
-            self.store = MessageStore(self.apps.settings)
+            self.renew_store()
             self.push_configuration()
             return "configuration pushed"
         if cmd == "run":
@@ -958,6 +976,8 @@ def main():
     HttpHandler.access = access
     HttpHandler.uploads = Path(a.uploads)
     HttpHandler.uploads.mkdir(parents=True, exist_ok=True)
+    import admin
+    HttpHandler.admin = admin.Admin(platform, apps, access, uploads=a.uploads, log=log, make_token=make_token)
     httpd = ThreadingHTTPServer((a.listen, a.http_port), HttpHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
@@ -1006,6 +1026,7 @@ def main():
     server.listen(5)
     where = a.control_socket or f"127.0.0.1:{a.control_port}"
     log(f"listening on {a.listen}:{a.port} (apps over HTTP on :{a.http_port}{speech}, control on {where})")
+    log(f"console: http://127.0.0.1:{a.http_port}/admin" + ("" if token else " (this computer only until a token is set)"))
     try:
         while True:
             sock, address = server.accept()

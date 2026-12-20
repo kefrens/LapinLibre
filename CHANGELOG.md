@@ -5,6 +5,7 @@
 
 ### Fixed
 
+- `appctl.py reload` no longer loses the messages that applications added, read or deleted since the server started: the message store is made again only when the settings file's `messages` changed.
 - A tag's speech that fails no longer passes for done. The tag listener used to log `tts done` as soon as the text was taken, and a speech server that couldn't be reached gave silence. It now waits for the speech to be played and logs `tts played` or `tts failed`; when it failed, the nose pulses red while the error sound plays. The web API's `tts` still answers at once.
 - A speech server that doesn't answer is given up after 3 s instead of 10 s, so the rabbit stops counting as speaking sooner.
 - The clock is set again when the first try at boot fails. The start-up tried the time servers once, for 30 s, and a rabbit that got no answer kept a 1970 clock, so every HTTPS request failed, until the next boot. ntpd now runs all the time: it tries again until a time server answers, and keeps the clock right. The start-up logs whether the clock was set.
@@ -21,6 +22,7 @@
 
 ### Added
 
+- A console for the app server at `http://<server>:8080/admin`: the rabbit's connection and messages, the applications' instances with tags learned from the nose and their words, the schedules, the language and the time zone, a speech test, the last recognition, the token and a backup of the settings. It saves the settings file atomically (with a `.bak` copy) and sends the rabbit only what changed. It answers this computer, or another one with the token. Standard library only.
 - A Settings section on the web page: the Wi-Fi, a fixed address, the name, the language, the servers, the token, the web password and telnet, without the USB key. The rabbit checks the values with the key's own `applysettings.sh` (new modes `--check-pending` and `--pending`), keeps them, and applies them as root at the next start (`linuxrc`). A new Wi-Fi network is tried for 2 minutes and the old one comes back when it fails. The section can save the form as a `lapinlibre.txt` without secrets, and fill it from one. New endpoints: `lapinlibre/settings` and `lapinlibre/settings_apply`.
 - A volume for everything the rabbit plays. The web page's Sound section has a slider, and the API has `volume` and `volume_set?level=0..100`. The level is set on the codec through the new `/usr/karotz/bin/volume` tool, kept on the flash and set again at each start. mdev now gives `/dev/mixer` to the group `web`.
 - The app server can require a token: `"token"` in its settings file, and `SERVER_TOKEN=` in `lapinlibre.txt` (the controller's platform password). With it, the server refuses a rabbit whose password isn't the token, and only that rabbit, or a client that gives the token (`X-LapinLibre-Token`, `Authorization: Bearer` or `?token=`), may use the HTTP port, the speech server and the speech-recognition server. `app_server.py --make-token` makes one.

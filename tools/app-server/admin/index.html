@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LapinLibre console</title>
+<link rel="stylesheet" href="/admin/style.css">
+<script src="/admin/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <nav id="side" aria-label="Sections">
+    <div class="brand">LapinLibre <small>console</small></div>
+    <button type="button" data-view="dash" aria-current="true">Dashboard</button>
+    <button type="button" data-view="apps">Apps and tags</button>
+    <button type="button" data-view="plans">Schedules</button>
+    <button type="button" data-view="voice">Voice</button>
+    <button type="button" data-view="security">Security</button>
+    <p class="foot" id="foot"></p>
+  </nav>
+
+  <main>
+    <section id="login" class="card" hidden>
+      <h2>Token required</h2>
+      <p>This console answers other computers only with the server's token (the <code>"token"</code> of its settings file).</p>
+      <form id="login-form">
+        <label>Token <input id="login-token" autocomplete="off" spellcheck="false" required></label>
+        <button type="submit" class="primary">Open the console</button>
+      </form>
+      <p class="result" id="login-result" role="status"></p>
+    </section>
+
+    <section data-panel="dash">
+      <h1>Dashboard</h1>
+      <div class="grid">
+        <div class="card">
+          <h2>Rabbit</h2>
+          <p class="big" id="dash-rabbit">…</p>
+          <p class="muted" id="dash-rabbit-detail"></p>
+        </div>
+        <div class="card">
+          <h2>Settings</h2>
+          <p id="dash-settings">…</p>
+          <p class="muted" id="dash-file"></p>
+        </div>
+        <div class="card">
+          <h2>Apps</h2>
+          <p class="big" id="dash-apps">…</p>
+          <p class="muted" id="dash-apps-detail"></p>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Recent messages from the rabbit</h2>
+        <ol id="events" class="events" reversed></ol>
+        <p class="muted" id="events-empty">Nothing yet.</p>
+      </div>
+    </section>
+
+    <section data-panel="apps" hidden>
+      <h1>Apps and tags</h1>
+      <div class="card">
+        <div class="row">
+          <p class="muted grow">Each instance can start from a tag on the rabbit's nose, or from the words said after a long press.
+            Changes are saved to the settings file and sent to the rabbit.</p>
+          <button type="button" id="apps-reload">Read the folder again</button>
+        </div>
+        <div id="apps-list"></div>
+        <div class="row end">
+          <span class="result" id="apps-result" role="status"></span>
+          <button type="button" class="primary" id="apps-save" disabled>Save</button>
+        </div>
+      </div>
+    </section>
+
+    <section data-panel="plans" hidden>
+      <h1>Schedules</h1>
+      <div class="card">
+        <p class="muted">Applications that start by themselves. Wake-up and sleep times belong to the rabbit's own page; they are shown here only.</p>
+        <table class="table">
+          <thead><tr><th>App</th><th>Instance</th><th>When</th><th></th></tr></thead>
+          <tbody id="plans-list"></tbody>
+        </table>
+        <button type="button" id="plans-add">Add a schedule</button>
+        <h3>Language and time zone</h3>
+        <div class="fields">
+          <label>Language <input id="plans-lang" placeholder="fr-FR" maxlength="5"></label>
+          <label>Time zone <input id="plans-zone" placeholder="Europe/Paris" maxlength="64"></label>
+          <label class="check"><input type="checkbox" id="plans-sounds"> Play the rabbit's sounds</label>
+        </div>
+        <h3>Wake-up and sleep</h3>
+        <p id="plans-wakeup" class="muted"></p>
+        <div class="row end">
+          <span class="result" id="plans-result" role="status"></span>
+          <button type="button" class="primary" id="plans-save" disabled>Save</button>
+        </div>
+      </div>
+    </section>
+
+    <section data-panel="voice" hidden>
+      <h1>Voice</h1>
+      <div class="card">
+        <h2>Make the rabbit speak</h2>
+        <form id="voice-form">
+          <label>Text <textarea id="voice-text" rows="2" maxlength="500" required>Hello, I am your rabbit.</textarea></label>
+          <label>Language <input id="voice-lang" placeholder="the rabbit's" maxlength="5"></label>
+          <button type="submit" class="primary">Speak</button>
+        </form>
+        <p class="result" id="voice-result" role="status"></p>
+      </div>
+      <div class="card">
+        <h2>Last thing the rabbit heard</h2>
+        <p class="muted" id="voice-none">No recognition kept yet (start the server with <code>--asr-port</code>, then long-press the rabbit's head).</p>
+        <audio id="voice-audio" controls hidden></audio>
+      </div>
+    </section>
+
+    <section data-panel="security" hidden>
+      <h1>Security</h1>
+      <div class="card">
+        <h2>Shared token</h2>
+        <p class="muted">The rabbit gives it as its password (its page, Settings › Token, or <code>SERVER_TOKEN=</code> on the USB key).
+          Without it the server refuses the rabbit, the REST API and this console from other computers.</p>
+        <p><code id="sec-token" class="token">…</code> <button type="button" id="sec-copy">Copy</button></p>
+        <button type="button" id="sec-new">New token</button>
+        <p class="result" id="sec-result" role="status"></p>
+      </div>
+      <div class="card">
+        <h2>Back up the server</h2>
+        <p class="muted">The settings file as it is now. Each save also keeps the previous one next to it as <code>.bak</code>.</p>
+        <button type="button" id="sec-download">Download settings.json</button>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

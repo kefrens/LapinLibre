@@ -109,6 +109,24 @@ Use this procedure to move the ears, light the LED or speak.
 4. Run `uv run python appctl.py say Hello`.
 5. Run `uv run python appctl.py release`. The rabbit goes back to normal.
 
+### Use the console
+
+The console is a page on the server's HTTP port. It shows the rabbit's connection and its messages, and changes the settings file for you.
+
+1. Start the server with `--settings settings.json`, so the console can save.
+2. On the same computer, open `http://127.0.0.1:8080/admin`.
+3. To open it from another computer, put a `token` in the settings first (see [Protect the servers with a token](#protect-the-servers-with-a-token)), then open `http://<server>:8080/admin` and type the token.
+
+What you can do there:
+
+- **Dashboard**: whether the rabbit is connected, from where, and its latest messages (every 2 s).
+- **Apps and tags**: the instances of each application, with their tag, the words that start them and their parameters. **Learn** fills the tag field with the next unknown tag put on the rabbit's nose (30 s). **Start** runs an instance. **Read the folder again** is `appctl.py reload`.
+- **Schedules**: weekly or periodic starts, the language, the time zone and the rabbit's sounds. The wake-up and sleep times are shown only.
+- **Voice**: makes the rabbit say a text (it takes interactive mode for the speech, then gives it back), and plays back the last recognition (with `--asr-port`).
+- **Security**: shows the token, makes a new one, and downloads the settings file.
+
+**Save** writes the settings file and sends the rabbit what changed: `config` when the applications or the language changed, `scheduleConfig` only when the schedules or the time zone changed (see [Schedules and time zones](#schedules-and-time-zones)). The previous file is kept as `settings.json.bak`. The console keeps the keys it doesn't show (`secret`, `contacts`, `messages`, `social`, ...) as they are.
+
 ### Use the shell
 
 Use this procedure to type many commands and see the rabbit's messages as they arrive.
@@ -244,7 +262,7 @@ A contact has `firstname`, `lastname`, `alias`, `uuid` and `objects` (a list of 
 
 The `social` keys are `twitterConsumerKey`, `twitterConsumerSecret`, `twitterToken`, `twitterTokenSecret`, `facebookToken` and `soundcloudToken`.
 
-The server reads the settings file at the start and on `appctl.py reload`. `reload` also makes the message store again from the file, so messages added since the start are lost.
+The server reads the settings file at the start, on `appctl.py reload` and after the console saves it. `reload` makes the message store again from the file only when the file's `messages` changed; otherwise the messages added, read or deleted since the start stay.
 
 ### Schedules and time zones
 
@@ -379,8 +397,16 @@ All endpoints are on the HTTP port (`--http-port`, default 8080).
 | `POST /upload` or `POST /upload/NAME` | Saves the body in the uploads folder. A `multipart/form-data` body: each part with a file name goes to `<date>-<time>-<NAME>-<file name>`, and the other fields are only logged. Another body goes to `<date>-<time>-<NAME>.bin`. `NAME` is `upload` if not given. |
 | `GET /asr/grammar/<id>.abnf` | Sends the launch grammar of the server (ABNF). |
 | `GET /api/karotz/<action>` | The REST API. |
+| `GET /admin` | The console (`admin/index.html`, `app.js`, `style.css`). |
+| `GET /admin/api/state` | The console's view: the rabbit (`connected`, `logged_in`, `address`, `interactive`), the applications and their instances, `lang`, `timezone`, `playsounds`, `schedules`, `wakeup`, the settings file, the token, whether a recognition is kept, the last 50 messages. Never an application's `secret`. |
+| `GET /admin/api/events?since=N` | The messages after the first N (`count`, `events`), and the tags of their `rfidCallback` (`tags`). |
+| `POST /admin/api/settings` | JSON with any of `lang`, `timezone`, `playsounds`, `schedules`, and `apps` with only `instances`. Checked (names, tags of 16 hexadecimal digits used once, schedules), merged into the file, written atomically after a `.bak` copy, then read again and sent (`pushed`: `config`, `schedules`). Other keys are refused (400). A file that isn't valid JSON is not overwritten (409). |
+| `POST /admin/api/command` | `{"cmd": "run", "args": [app, instance]}`, `info` or `reload`. No other command. |
+| `POST /admin/api/speak` | `{"text": ..., "lang": "fr-FR"}` (lang optional): says the text on the rabbit. |
+| `POST /admin/api/token` | Writes a new token to the settings and returns it. |
+| `GET /admin/api/settings.json`, `GET /admin/api/asr-last.wav` | The settings file; the last recognition's audio. |
 
-Other paths give 404. With a `token` in the settings, a client that is not the rabbit and gives no token gets 401 for every path (see [Security](#security)).
+Other paths give 404. With a `token` in the settings, a client that is not the rabbit and gives no token gets 401 for every path (see [Security](#security)). `/admin` has its own rule: see the console in [Security](#security).
 
 ### The REST API
 
@@ -516,11 +542,15 @@ With a `token` in the settings:
 - The speech server gives speech to the rabbit, and to a client that gives the token in the same ways; others get 401. The speech-recognition server takes a session only from the rabbit's address, because voice-daemon cannot send a token there.
 - `speech_server()` and `asr_server()` take this rule from `app_server.py`. `tts_server.py` and `asr_server.py` run alone have no token and stay open.
 
+The console (`/admin/api/`) answers a loopback client (this computer), or a client that gives the token. The rabbit's address is not enough, and without a token other computers get 403. A change must be a `POST` with `Content-Type: application/json`, and an `Origin` header, when the browser sends one, must be the server itself, so another web site open in your browser can't change the server. The page files themselves have no secret and are served to all.
+
 The token protects against other people on your network, not against someone who can read or forge its traffic: there is still no TLS, and an address can be spoofed on a local network. Run the server on your own machine, on a trusted network. Do not put it on a public server.
 
 ### Tests
 
 `tests/app_server/test_app_server.py` starts `app_server.py` with the `protoc` codec on free local ports, with `--asr-port`. It plays the controller: it connects, answers the login, and checks what the server sends. It tests the social keys, the contact list, the pending-message flag, the message queries, `/text`, `/log`, the uploads, `info`, `system`, `pending`, `take-as`, `send-raw`, `events-since`, the commands that need interactive mode, the speech-recognition answers and the launch grammar, and the REST API (bad signature, start, command, callback, stop). The protoc argument defaults to the host protoc of the build, or `protoc` on the `PATH`.
+
+`tests/app_server/test_admin.py` tests the console without protoc, with a stand-in for the platform: the page, the state (without secrets), the tags in the messages, saving (merge, `.bak`, atomic write, what is sent, the refusals, a broken file left alone), the JSON and origin checks, the commands, speaking, the last recognition, a new token, the access rule, and that `reload` keeps the messages.
 
 `tests/app_server/test_asr_server.py` tests `recognise`: the mu-law table and the upsampling, the match to the grammar (accents, punctuation, a phrase inside a longer one, nothing close), and whole sessions over TCP through the model. The sessions send the model's own recordings (German, English, Spanish, French) as the rabbit sends audio (8 kHz mu-law in 1024-byte parts, and one at 16 kHz in 2048-byte parts): each answers its own sentence with its semantic; words not in the grammar give `NOMATCH`; silence gives `NOINPUT`; a short sound first is not answered; the end of the speech comes after the silence. They need sherpa-onnx and the model files, else they are skipped: in `tools/app-server`, `uv run python -I -B ../../tests/app_server/test_asr_server.py`. It also checks, without the model, that a session's audio is taken at the rate the grammar's message gives, and at 8 kHz without one.
 
