@@ -1,6 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# The start, run once by init: the time zone, cron, the Wi-Fi (network.sh), then the services
+# The start, run once by init: the time zone, cron, the Wi-Fi (network.sh; new settings from the
+# web page are tried and put back when they fail; without a network, the setup Wi-Fi for 15
+# minutes, setup_ap.sh), then the services
 # (/etc/init.d/S??*), the clock and the ready signal. The nose pulses cyan while it waits for the
 # Wi-Fi and the clock. Without a network the nose turns solid red and the Wi-Fi is retried in the background until
 # it comes up; the services start then. init's other lines (SSH, telnet, power) don't wait for it.
@@ -13,6 +15,14 @@ INITD=/etc/init.d
 IMMORTALDOG=/usr/karotz/bin/immortaldog
 NTPD_PID=/var/run/karotz/ntpd.pid
 NTP_SERVER=pool.ntp.org
+CONF=/usr/etc/conf
+# A new Wi-Fi network from the web page's settings (applysettings.sh --pending): it gets this long
+# to give an address, else the old settings come back and the rabbit restarts with them.
+TRIAL=$CONF/network.trial
+TRIAL_WAIT=120
+# Without a network: the setup Wi-Fi stays open this long (minutes), then the retries go on.
+SETUP_AP_MINUTES=15
+RESULT=$CONF/web/pending.result
 # Before this time (2026-01-01) the clock counts as not set, as karotzVM's HTTPS counts it.
 CLOCK_SET_AFTER=1767225600
 
@@ -47,6 +57,25 @@ clock_set() {
 led_daemon_up() {
     dbus-send --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.NameHasOwner \
         string:com.mindscape.karotz.Led 2> /dev/null | grep -q 'boolean true'
+}
+
+# The first try at the network. On a trial of new Wi-Fi settings: kept when they work, else the
+# old ones (.prev) are put back and the rabbit restarts.
+network_first() {
+    [ -e $TRIAL ] || { /karotz/scripts/network.sh $NETWORK_WAIT; return; }
+    if /karotz/scripts/network.sh $TRIAL_WAIT; then
+        rm -f $TRIAL $CONF/wpa.conf.prev $CONF/network.conf.prev
+        log "the new Wi-Fi settings work"
+        return 0
+    fi
+    log "no address with the new Wi-Fi settings in $TRIAL_WAIT s: the old ones are back, restarting"
+    for f in wpa.conf network.conf; do
+        [ -f $CONF/$f.prev ] && mv -f $CONF/$f.prev $CONF/$f
+    done
+    rm -f $TRIAL
+    [ -d $CONF/web ] && echo "network reverted" > $RESULT
+    reboot
+    exit 0
 }
 
 # Everything that needs the network: the services, the clock, the ready signal.
@@ -87,19 +116,35 @@ services() {
 
 log "start"
 [ -e /etc/TZ ] || echo UTC0 > /etc/TZ
+# The rabbit's own time zone (the web page's Clock) wins over one an app server set; the page
+# (group web) may change it.
+zone=$(sed -n 's/^zone=//p' $CONF/web/clock.conf 2> /dev/null)
+if [ -n "$zone" ]; then
+    rule=$(grep -m 1 "^$zone;" /etc/timezone.list 2> /dev/null)
+    [ -n "$rule" ] && echo "${rule#*;}" > /etc/TZ
+fi
+chgrp web /etc/TZ && chmod 664 /etc/TZ
 
 # cron, with root's (possibly empty) table.
 mkdir -p /usr/spool/cron/crontabs
 [ -e /usr/spool/cron/crontabs/root ] || : > /usr/spool/cron/crontabs/root
+# The rabbit's own wake-up and sleep times (the web page's Clock): checked every minute.
+grep -q clock_tick.sh /usr/spool/cron/crontabs/root ||
+    echo "* * * * * /karotz/scripts/clock_tick.sh" >> /usr/spool/cron/crontabs/root
+# An update asked for on the web page: checked every minute.
+grep -q update_tick.sh /usr/spool/cron/crontabs/root ||
+    echo "* * * * * /karotz/scripts/update_tick.sh" >> /usr/spool/cron/crontabs/root
 crond -c /usr/spool/cron/crontabs
 
 nose_waiting
-if /karotz/scripts/network.sh $NETWORK_WAIT; then
+if network_first; then
     services
 else
     nose_red
     log "no network"
     (
+        # Once per start: the setup Wi-Fi (setup_ap.sh), so a phone can give the rabbit its network.
+        /karotz/scripts/setup_ap.sh $SETUP_AP_MINUTES || log "no setup Wi-Fi"
         while :; do
             sleep $RETRY_EVERY
             nose_waiting

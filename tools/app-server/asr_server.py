@@ -385,6 +385,7 @@ class Session(socketserver.BaseRequestHandler):
     keep: "Path | None" = None  # where to keep the last session's audio, or None
     recogniser: "Recogniser | None" = None  # the shared Recogniser, once "recognise" is asked for
     models = MODELS
+    allow = None                # None, or allow(address): may this client have a session?
 
     def recv_exact(self, n):
         data = b""
@@ -397,6 +398,9 @@ class Session(socketserver.BaseRequestHandler):
 
     def handle(self):
         peer = self.client_address[0]
+        if Session.allow is not None and not Session.allow(peer):
+            log(f"session from {peer}: refused (not the rabbit that logged in with the token)")
+            return
         log(f"session from {peer}")
         grammar, audio, started, answered = "", bytearray(), None, False
         rate, listening = RATE, None
@@ -503,8 +507,10 @@ def set_grammar_source(source):
     Session.grammar_source = source
 
 
-def asr_server(listen, port, answer="first", keep=None, models=MODELS):
+def asr_server(listen, port, answer="first", keep=None, models=MODELS, allow=None):
+    """allow(address), when given, says which clients get a session (app_server.py's token)."""
     Session.keep, Session.models = Path(keep) if keep else None, Path(models)
+    Session.allow = staticmethod(allow) if allow else None
     set_answer(answer)
     server = socketserver.ThreadingTCPServer((listen, port), Session)
     server.daemon_threads = True

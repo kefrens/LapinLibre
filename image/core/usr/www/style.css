@@ -321,6 +321,21 @@ input[type="color"] {
   padding: 4px;
 }
 
+input[type="range"] {
+  accent-color: var(--accent);
+  min-height: 44px;
+  padding: 0;
+}
+
+.volume output {
+  min-width: 3ch;
+  font-size: 1.4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding-bottom: 6px;
+}
+
 label.block {
   display: flex;
   flex-direction: column;
@@ -497,4 +512,52 @@ textarea {
 
 #stick h3 {
   margin: 12px 0 4px;
+}
+
+#settings form {
+  margin: 0;
+}
+
+#settings h3 {
+  margin: 18px 0 8px;
+}
+
+#settings details {
+  margin-bottom: 10px;
+}
+
+#settings summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+#settings input.changed,
+#settings select.changed {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* Clock: one row per day, a wake-up and a sleep time. */
+.clock-days {
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+
+.clock-days th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 4px 8px 4px 0;
+}
+
+.clock-days td {
+  padding: 3px 8px 3px 0;
+}
+
+.clock-days input {
+  width: auto;
 }

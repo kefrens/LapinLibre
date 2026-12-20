@@ -41,6 +41,18 @@ You can leave the key in the rabbit. At the next start, the install sees that th
 
 The install applies the settings and the rabbit starts as usual. Nothing is written to the flash.
 
+The web page's **Settings** section changes the same settings without the key. See [web-api.md](web-api.md#change-the-rabbits-settings-from-the-page).
+
+### Give the rabbit a new Wi-Fi network without the key
+
+When the rabbit can't join its Wi-Fi at the start (a new box, a changed password), it opens its own setup network for 15 minutes. The nose pulses blue.
+
+1. On a phone or a computer, join the open network `LapinLibre-XXXX` (XXXX: the end of the rabbit's MAC address).
+2. Open `http://192.168.4.1` (any address works: the rabbit answers every name).
+3. In **Settings**, type the Wi-Fi name and password (and the app server), then click **Apply and restart**.
+
+The rabbit restarts and tries the new network for 2 minutes; if it gets no address, it puts the old settings back. After 15 minutes without new settings, the setup network closes and the rabbit goes on trying its own network. The setup network is open because the rabbit has no screen to show a password; it only gives the web page, which keeps its own password.
+
 ### Install the same build again
 
 1. Connect to the rabbit with SSH: `ssh karotz@lapinlibre.local`.
@@ -132,7 +144,8 @@ The install does not change other files on the key, for example music folders.
 | `SERVER` | The host name or address of the computer that runs the app server. See [app-server.md](app-server.md). | `/usr/etc/conf/karotz.conf`: the platform at port 9123, the applications at `http://SERVER:8080` |
 | `TTS_SERVER` | A URL like `http://192.168.1.10:8081`, if the speech server is not on `SERVER`. Default: `http://SERVER:8081`. | `/usr/etc/conf/voice.conf`, one entry for each language |
 | `ASR_SERVER` | `host` or `host:port`, if the speech recognition server is not on `SERVER`. Default: `SERVER:8443`. | `/usr/etc/conf/voice.conf` |
+| `SERVER_TOKEN` | The app server's token (`"token"` in its settings file), 8 to 64 letters, digits, `.`, `_`, `~` or `-`. The controller answers the app server's login with it. See [app-server.md](app-server.md#protect-the-servers-with-a-token). | `/usr/etc/conf/account.conf` (`pwd=`, mode 0600) |
 | `LANGUAGE` | For example `en-US`, `en-GB`, `fr-FR`, `de-DE` or `es-ES`. | `/usr/etc/conf/karotz.conf` |
 | `HOSTNAME` | Lower-case letters, digits and dashes. The rabbit answers to `<name>.local`. Default: `lapinlibre`. | `/usr/etc/conf/hostname` |
 
-The install also writes `/usr/etc/conf/account.conf` when it does not exist. The controller must have an id and a password to log in to the platform, and the app server accepts all values.
+The install also writes `/usr/etc/conf/account.conf` when it does not exist (`id=lapinlibre`, `pwd=lapinlibre`). The controller must have an id and a password to log in to the platform. An app server without a token accepts all values; with a token, the password must be that token (`SERVER_TOKEN`).

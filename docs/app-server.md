@@ -53,6 +53,29 @@ Use this procedure to make the rabbit use your server. The install does it from 
 
 See [How the rabbit finds the server](#how-the-rabbit-finds-the-server) for the files that the install changes.
 
+### Protect the servers with a token
+
+Without a token, all computers on your network can use the server. With a token, the server takes only your rabbit and the clients that give the token.
+
+1. Make a token:
+
+   ```
+   uv run python app_server.py --make-token
+   ```
+
+2. Put it in the settings file, for example `"token": "K7QX4-M2PDZ-9KTEB-W3HNR"`, and start the server with `--settings`.
+3. Open `lapinlibre.txt` on the USB key and set `SERVER_TOKEN=` to the same token.
+4. Install from the USB key (see [install.md](install.md)).
+5. Check the server's log. After the rabbit connects, it shows `logged in: lapinlibre (token checked, <the rabbit's address> may use the servers)`. If it shows `login refused`, the two tokens are not the same.
+
+To use the HTTP port from another computer, give the token in the header `X-LapinLibre-Token`, in `Authorization: Bearer <token>`, or as the query parameter `token`:
+
+```
+curl -H "X-LapinLibre-Token: <token>" http://192.168.1.10:8080/text
+```
+
+To remove the token, remove `"token"` from the settings file. The rabbit can keep its token: a server without a token accepts every password.
+
 ### Open the firewall on Windows
 
 Use this procedure if the rabbit cannot connect to the server on Windows.
@@ -85,6 +108,26 @@ Use this procedure to move the ears, light the LED or speak.
 3. Run `uv run python appctl.py led 00FF00`.
 4. Run `uv run python appctl.py say Hello`.
 5. Run `uv run python appctl.py release`. The rabbit goes back to normal.
+
+### Use the console
+
+The console is a page on the server's HTTP port. It shows the rabbit's connection and its messages, and changes the settings file for you.
+
+1. Start the server with `--settings settings.json`, so the console can save.
+2. On the same computer, open `http://127.0.0.1:8080/admin`.
+3. To open it from another computer, put a `token` in the settings first (see [Protect the servers with a token](#protect-the-servers-with-a-token)), then open `http://<server>:8080/admin` and type the token.
+
+What you can do there:
+
+- **Dashboard**: whether the rabbit is connected, from where, and its latest messages (every 2 s).
+- **Apps and tags**: the instances of each application, with their tag, the words that start them and their parameters. **Learn** fills the tag field with the next unknown tag put on the rabbit's nose (30 s). **Start** runs an instance. **Read the folder again** is `appctl.py reload`.
+- **Schedules**: weekly or periodic starts, the language, the time zone and the rabbit's sounds. The wake-up and sleep times are shown only.
+- **Voice**: makes the rabbit say a text (it takes interactive mode for the speech, then gives it back), and plays back the last recognition (with `--asr-port`).
+- **Assistant**: the language model and its manner (the `assistant` section), and a test question answered without the rabbit.
+- **Home automation**: the MQTT broker and Home Assistant (the `mqtt` section), and whether the server is connected.
+- **Security**: shows the token, makes a new one, the build offered to the rabbit (`--updates`), and downloads the settings file.
+
+**Save** writes the settings file and sends the rabbit what changed: `config` when the applications or the language changed, `scheduleConfig` only when the schedules or the time zone changed (see [Schedules and time zones](#schedules-and-time-zones)). The previous file is kept as `settings.json.bak`. The console keeps the keys it doesn't show (`secret`, `contacts`, `messages`, `social`, ...) as they are.
 
 ### Use the shell
 
@@ -156,6 +199,8 @@ Messages are `PlatformMessage` protobufs from `userland/proto/platform-message.p
 | `--tts-port N` | none | Also start the speech server on this port. If there is no MP3 encoder or no speech engine, the server logs a message and continues without speech. |
 | `--asr-port N` | none | Also start the speech-recognition server on this port. |
 | `--asr-answer A` | `first` | What the speech-recognition server answers: `recognise` (what was said), `first`, `nomatch`, or the words. |
+| `--updates DIR` | none | Offers the build in DIR (a USB key's folder from `build.sh`, such as `out/usbkey`) to the rabbit's page, at `/updates/`. The list is made again when a file changes. |
+| `--make-token` | off | Prints a new random token (four groups of five letters and digits, about 100 bits) and stops. `--apps` is then not needed. |
 | `--uploads DIR` | `uploads/` in `tools/app-server` | The folder for files posted to `/upload`, and for `asr-last.raw` and `asr-last.wav`. The server makes it if it does not exist. |
 | `--codec C` | `auto` | `auto`, `python` or `protoc`. See [Codec and packages](#codec-and-packages). |
 | `--protoc CMD` | `protoc` | The protoc command, for the `protoc` codec. |
@@ -193,6 +238,9 @@ The settings file is a JSON object. `settings.example.json` is an example. All k
 | `contacts` | list | The contact list that the server sends after the login. `karotz.contact.get` returns it. |
 | `messages` | list | The messages in the message store at the start. |
 | `social` | object | The social keys in `config`, for `social.init`. |
+| `mqtt` | object | The MQTT broker and Home Assistant: see [MQTT and Home Assistant](#mqtt-and-home-assistant). |
+| `assistant` | object | The assistant's model and manner: see [The assistant's settings](#the-assistants-settings). |
+| `token` | string | The token, 8 to 64 letters, digits, `.`, `_`, `~` or `-`. With it, the server refuses a controller whose password (`SERVER_TOKEN=` on the rabbit) is not the token, and refuses clients other than that rabbit that give no token. See [Security](#security). |
 
 An instance has these keys:
 
@@ -219,9 +267,53 @@ A contact has `firstname`, `lastname`, `alias`, `uuid` and `objects` (a list of 
 
 The `social` keys are `twitterConsumerKey`, `twitterConsumerSecret`, `twitterToken`, `twitterTokenSecret`, `facebookToken` and `soundcloudToken`.
 
-The server reads the settings file at the start and on `appctl.py reload`. `reload` also makes the message store again from the file, so messages added since the start are lost.
+The server reads the settings file at the start, on `appctl.py reload` and after the console saves it. `reload` makes the message store again from the file only when the file's `messages` changed; otherwise the messages added, read or deleted since the start stay.
+
+### The assistant's settings
+
+The `assistant` section says which language model answers and how. The console's **Assistant** screen edits it and tries it. `assistant.py` reads it.
+
+| Key | Default | What it does |
+|---|---|---|
+| `url` | none | An OpenAI-compatible API, for example `http://127.0.0.1:11434/v1` (Ollama). The server posts to `<url>/chat/completions`. |
+| `model` | none | The model's name, for example `qwen3:8b`. |
+| `api_key` | none | Sent as `Authorization: Bearer <key>` when set. The console never shows it; an empty field keeps it. |
+| `instructions` | a talking rabbit, spoken answers | The system prompt. The server adds the length rule and the language (`lang`). |
+| `length` | `short` | `short` (two sentences), `medium` (four) or `long` (no limit). |
+| `relisten` | `6` | Seconds the rabbit listens again after an answer, 0 to 30. For the assistant application. |
+| `tools` | none | What the assistant may do: `music`, `ears_led`, `timer`, `weather`, `home`. Kept for the assistant application; the console's test doesn't call tools. |
+
+A reasoning model's `<think>...</think>` part is removed from the answer, so only the answer is spoken.
+
+### MQTT and Home Assistant
+
+With `mqtt.host` in the settings and the `paho-mqtt` package (`uv run --with paho-mqtt python app_server.py ...`, or `pip install paho-mqtt`), the server connects to the broker and announces the rabbit to Home Assistant by MQTT discovery. The console's **Home automation** screen edits the section and connects again when you save.
+
+| Key | Default | What it does |
+|---|---|---|
+| `host`, `port` | none, `1883` | The broker. Without `host`, no MQTT. |
+| `username`, `password` | none | The broker's login. The console never shows the password; an empty field keeps it. |
+| `prefix` | `lapinlibre` | The rabbit's topics. |
+| `discovery` | `homeassistant` | Home Assistant's discovery prefix; empty for no discovery. |
+| `name` | `Rabbit` | The device's name in Home Assistant. |
+| `rabbit_url`, `rabbit_password` | none | The rabbit's web page (`http://<address>`) and its web password, for the volume and sleep. |
+
+| Entity | Topics | How |
+|---|---|---|
+| Nose (light, RGB) | `<prefix>/nose/set`, `/nose/state` (JSON schema) | The platform's `led`, in interactive mode. |
+| Volume (number 0-100) | `<prefix>/volume/set`, `/volume/state` | The rabbit's `volume_set`. |
+| Left and right ear (numbers 0-16) | `<prefix>/ears/left/set`, `/ears/right/set` and their `/state` | The platform's `ears`, in interactive mode. |
+| Say (text) | `<prefix>/speak/set` | The platform's `tts`, in interactive mode. |
+| Asleep (switch) | `<prefix>/sleep/set`, `/sleep/state` | The rabbit's `sleep` and `wakeup`. |
+| Head button (event) | `<prefix>/button` | `click`, `double`, `triple`, `multiple`, `long`, from the controller's `buttonCallback`. |
+| Tag (event) | `<prefix>/tag` | `{"event_type": "tag", "tag": "<UID>"}`, for a tag that starts no instance. |
+| Online (binary sensor) | `<prefix>/status` | `online` while the rabbit is logged in, else `offline` (also the broker's last will). Every other entity is available only while it is `online`. |
+
+The commands that go through the platform take interactive mode for the command and give it back, so they stop an application that runs.
 
 ### Schedules and time zones
+
+The rabbit keeps its own time zone and wake-up and sleep times (its web page's **Clock**). Leave `timezone` and `wakeup` out of the settings: the server then sends neither, and the rabbit keeps its own. Without `timezone`, `run` takes this computer's local time for the rabbit's. With them, each `scheduleConfig` sets the rabbit's zone and adds the controller's own wake-up and sleep entries, as below, and the rabbit's zone is set back from its Clock at its next start.
 
 Each `scheduleConfig` replaces all the schedules on the rabbit and applies the wake-up and sleep times again. On a day with a wake-up time, this can reset the rabbit if no application is in interactive mode. Thus the server sends `scheduleConfig` only after the login, on `reload` and on `run`.
 
@@ -354,8 +446,19 @@ All endpoints are on the HTTP port (`--http-port`, default 8080).
 | `POST /upload` or `POST /upload/NAME` | Saves the body in the uploads folder. A `multipart/form-data` body: each part with a file name goes to `<date>-<time>-<NAME>-<file name>`, and the other fields are only logged. Another body goes to `<date>-<time>-<NAME>.bin`. `NAME` is `upload` if not given. |
 | `GET /asr/grammar/<id>.abnf` | Sends the launch grammar of the server (ABNF). |
 | `GET /api/karotz/<action>` | The REST API. |
+| `GET /updates/latest.json`, `GET /updates/latest.txt` | With `--updates DIR`: the offered build (`build_id`, `version`, `size`, and each file's name, size and MD5). The text form is one `file MD5 SIZE NAME` line per file, for the rabbit. The key's `lapinlibre.txt` and `install-log.txt` are never offered. Without a build, 404. |
+| `GET /updates/files/<name>` | One file of the offered build. |
+| `GET /admin` | The console (`admin/index.html`, `app.js`, `style.css`). |
+| `GET /admin/api/state` | The console's view: the rabbit (`connected`, `logged_in`, `address`, `interactive`), the applications and their instances, `lang`, `timezone`, `playsounds`, `schedules`, `wakeup`, the settings file, the token, whether a recognition is kept, the last 50 messages. Never an application's `secret`. |
+| `GET /admin/api/events?since=N` | The messages after the first N (`count`, `events`), and the tags of their `rfidCallback` (`tags`). |
+| `POST /admin/api/settings` | JSON with any of `lang`, `timezone`, `playsounds`, `schedules` (an empty `lang` or `timezone` removes it), `assistant`, `mqtt` (connected again after the save), and `apps` with only `instances`. Checked (names, tags of 16 hexadecimal digits used once, schedules), merged into the file, written atomically after a `.bak` copy, then read again and sent (`pushed`: `config`, `schedules`). Other keys are refused (400). A file that isn't valid JSON is not overwritten (409). |
+| `POST /admin/api/command` | `{"cmd": "run", "args": [app, instance]}`, `info` or `reload`. No other command. |
+| `POST /admin/api/speak` | `{"text": ..., "lang": "fr-FR"}` (lang optional): says the text on the rabbit. |
+| `POST /admin/api/assistant/try` | `{"text": ...}`: the model's answer (`text`, `model`, `seconds`), or 502 with the model server's problem. |
+| `POST /admin/api/token` | Writes a new token to the settings and returns it. |
+| `GET /admin/api/settings.json`, `GET /admin/api/asr-last.wav` | The settings file; the last recognition's audio. |
 
-Other paths give 404.
+Other paths give 404. With a `token` in the settings, a client that is not the rabbit and gives no token gets 401 for every path (see [Security](#security)). `/admin` has its own rule: see the console in [Security](#security).
 
 ### The REST API
 
@@ -474,7 +577,7 @@ The rabbit's configuration uses 9123, 8080, 8081 and 8443. If you change these p
 
 ### Security
 
-The app server is for your own computer, your own rabbit and a trusted network. These are the facts:
+The app server is for your own computer, your own rabbit and a trusted network. These are the facts without a token:
 
 - The platform port, the HTTP port, the speech port and the speech-recognition port listen on `0.0.0.0` by default, so all computers that can reach them can connect. There is no authentication and no TLS.
 - The platform port accepts any connection as the controller, and any id and password. A connected rabbit gets the applications, schedules and commands of the server, which include `system` commands such as telnet on and reboot.
@@ -483,11 +586,29 @@ The app server is for your own computer, your own rabbit and a trusted network. 
 - The speech server makes speech for all clients.
 - The control port listens on `127.0.0.1` only, so only programs on the same computer can send commands. It has no authentication.
 
-Run the server on your own machine, on a trusted network. Do not put it on a public server.
+With a `token` in the settings:
+
+- The login checks the controller's answer to its challenge: the controller sends md5(password + challenge), so the token never goes over the network. A controller whose password is not the token is refused, and its connection is closed. The log says `login refused from <address>`.
+- The address of the rabbit that logged in with the token may then use the HTTP port, the speech server and the speech-recognition server, as before: downloads, applications, speech and recognition need no change on the rabbit. It stays allowed until another rabbit logs in with the token.
+- Any other client of the HTTP port must give the token (header `X-LapinLibre-Token`, `Authorization: Bearer <token>`, or the query parameter `token`), or it gets HTTP 401. The REST API's signature leaves out the `token` parameter.
+- The speech server gives speech to the rabbit, and to a client that gives the token in the same ways; others get 401. The speech-recognition server takes a session only from the rabbit's address, because voice-daemon cannot send a token there.
+- `speech_server()` and `asr_server()` take this rule from `app_server.py`. `tts_server.py` and `asr_server.py` run alone have no token and stay open.
+
+The console (`/admin/api/`) answers a loopback client (this computer), or a client that gives the token. The rabbit's address is not enough, and without a token other computers get 403. A change must be a `POST` with `Content-Type: application/json`, and an `Origin` header, when the browser sends one, must be the server itself, so another web site open in your browser can't change the server. The page files themselves have no secret and are served to all.
+
+The token protects against other people on your network, not against someone who can read or forge its traffic: there is still no TLS, and an address can be spoofed on a local network. Run the server on your own machine, on a trusted network. Do not put it on a public server.
 
 ### Tests
 
 `tests/app_server/test_app_server.py` starts `app_server.py` with the `protoc` codec on free local ports, with `--asr-port`. It plays the controller: it connects, answers the login, and checks what the server sends. It tests the social keys, the contact list, the pending-message flag, the message queries, `/text`, `/log`, the uploads, `info`, `system`, `pending`, `take-as`, `send-raw`, `events-since`, the commands that need interactive mode, the speech-recognition answers and the launch grammar, and the REST API (bad signature, start, command, callback, stop). The protoc argument defaults to the host protoc of the build, or `protoc` on the `PATH`.
+
+`tests/app_server/test_admin.py` tests the console without protoc, with a stand-in for the platform: the page, the state (without secrets), the tags in the messages, saving (merge, `.bak`, atomic write, what is sent, the refusals, a broken file left alone), the JSON and origin checks, the commands, speaking, the last recognition, a new token, the access rule, and that `reload` keeps the messages.
+
+`tests/app_server/test_admin.py` also tests `--updates`: the list (JSON and text), the files, what is never offered, the token, and no build.
+
+`tests/app_server/test_mqtt.py` tests the MQTT bridge with a stand-in client and platform: the discovery messages, online and offline, the button and tag events, the commands (interactive mode, the web API), the refusals, and the console's screen (passwords never shown, kept when empty).
+
+`tests/app_server/test_assistant.py` tests the assistant's settings check and the bridge against a fake OpenAI-compatible server (the request, the system prompt, the key, errors), and the console's assistant screen (the key never shown, kept when empty, the test question).
 
 `tests/app_server/test_asr_server.py` tests `recognise`: the mu-law table and the upsampling, the match to the grammar (accents, punctuation, a phrase inside a longer one, nothing close), and whole sessions over TCP through the model. The sessions send the model's own recordings (German, English, Spanish, French) as the rabbit sends audio (8 kHz mu-law in 1024-byte parts, and one at 16 kHz in 2048-byte parts): each answers its own sentence with its semantic; words not in the grammar give `NOMATCH`; silence gives `NOINPUT`; a short sound first is not answered; the end of the speech comes after the silence. They need sherpa-onnx and the model files, else they are skipped: in `tools/app-server`, `uv run python -I -B ../../tests/app_server/test_asr_server.py`. It also checks, without the model, that a session's audio is taken at the rate the grammar's message gives, and at 8 kHz without one.
 

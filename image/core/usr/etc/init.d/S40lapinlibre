@@ -11,7 +11,8 @@
 # never twice; then, once the daemons it talks to are on the bus (at most 15 s), the controller,
 # which connects to the app server karotz.conf names and starts karotzVM for the applications; then
 # mDNS: mdnsd answers to the host name (<name>.local) on wlan0 and advertises the services in
-# /etc/mdns.d (SSH), started as Buildroot's own mdnsd script starts it.
+# /etc/mdns.d (SSH), started as Buildroot's own mdnsd script starts it. Before all that, the volume
+# the web API kept.
 DAEMONS="led rfid webcam button ears multimedia voice scheduler serial k2k"
 # The bus names the controller needs before it starts.
 NEEDS="Led Ears Multimedia Voice Scheduler Rfid Button"
@@ -24,6 +25,8 @@ WATCHER=/usr/scripts/dbus_watcher
 LISTENER=/usr/scripts/tag_listener
 PLAYSOUNDS=/usr/etc/conf/playsounds
 WEB_FILES=/karotz/scripts/web-files.sh
+# The loudness the web API's volume_set kept (0 to 100), set again on the codec at each start.
+VOLUME=/usr/etc/conf/web/volume
 
 # once NAME PROGRAM [USER]: PROGRAM under immortaldog with the pid file NAME.pid (as USER, when
 # given), unless a live process holds that file already.
@@ -47,6 +50,11 @@ start() {
         [ -e $PLAYSOUNDS ] && touch $PLAYSOUNDS.default
     fi
     mkdir -p $RUN
+    # The volume before anything plays; the tool refuses a damaged value. None kept: the codec's
+    # full volume, as before.
+    if [ -s $VOLUME ]; then
+        $BIN/volume "$(head -n 1 $VOLUME)" || logger -t S40lapinlibre "the kept volume couldn't be set"
+    fi
     for name in $DAEMONS; do
         $BIN/immortaldog "$RUN/$name.pid" "$BIN/$name-daemon"
     done

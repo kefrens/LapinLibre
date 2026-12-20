@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# lapinlibre/settings_apply: keeps new settings for the next start, in the form of the USB key's
+# lapinlibre.txt, then restarts the rabbit (unless restart=0). linuxrc applies them as root with the
+# key's own script (/karotz/scripts/applysettings.sh --pending), so they get the same checks, which
+# run here first: a bad value is refused now, and nothing is kept. Settings kept earlier and not
+# applied yet are replaced. A new Wi-Fi network is a trial: if the rabbit gets no address with it
+# in 2 minutes, startup.sh puts the old one back and restarts.
+#   wifi_ssid, wifi_password   both or neither (8 to 63 characters)
+#   ip, netmask, gateway, dns  a fixed address; with the Wi-Fi values only (no ip: DHCP)
+#   hostname, language, server, tts_server, asr_server, server_token, web_password
+#   web_password_off           1 removes the web password
+#   telnet                     yes or no
+#   restart                    0 keeps the settings without a restart (default 1)
+# An empty or missing value keeps what the rabbit has. The values are never logged.
+. /usr/share/lapinlibre/web.sh
+web_begin change
+PENDING=$WEB_DATA/pending.txt
+CHECK=/karotz/scripts/applysettings.sh
+
+lines=""
+for name in wifi_ssid wifi_password ip netmask gateway dns hostname language server tts_server asr_server \
+    server_token web_password; do
+    param $name
+    case $? in
+    2) web_fail "parameter $name must be text without control characters" ;;
+    0) [ -n "$PV" ] && lines="$lines$(printf '%s' "$name" | tr a-z A-Z)=$PV$NL" ;;
+    esac
+done
+param_flag web_password_off
+[ "$PV" = 1 ] && lines="${lines}WEB_PASSWORD_OFF=yes$NL"
+param_choice telnet "" yes no
+[ -n "$PV" ] && lines="${lines}TELNET=$PV$NL"
+param_flag restart 1
+restart=$PV
+[ -n "$lines" ] || web_fail "no setting to change"
+
+mkdir -p "$WEB_DATA" && chmod 700 "$WEB_DATA" || web_fail "the settings couldn't be kept"
+rm -f "$PENDING.new"
+(umask 077 && printf '%s' "$lines" > "$PENDING.new") || web_fail "the settings couldn't be kept"
+out=$(/bin/bash $CHECK --check-pending "$PENDING.new" 2>&1)
+if [ $? -ne 0 ]; then
+    rm -f "$PENDING.new"
+    out=${out##*"ERROR: "}
+    out=${out#"the web page's settings: "}
+    web_fail "${out:-the settings couldn't be checked}"
+fi
+mv -f "$PENDING.new" "$PENDING" || web_fail "the settings couldn't be kept"
+rm -f "$WEB_DATA/pending.result"
+if [ "$restart" = 1 ]; then
+    setsid reboot -d 10 < /dev/null > /dev/null 2>&1 &
+fi
+web_ok
+reply_json "{\"return\":\"0\",\"restart\":\"$restart\"}"

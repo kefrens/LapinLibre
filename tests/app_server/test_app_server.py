@@ -510,6 +510,164 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(code, 200, xml)
 
 
+TOKEN = "ABCDE-FGHJK-LMNPQ-RSTUV"
+
+
+class TokenTest(unittest.TestCase):
+    """With a "token" in the settings: the login checks the rabbit's password, and the HTTP port and
+    the speech-recognition server take only that rabbit and the clients that give the token. The
+    tests run in order: refused before the login, then a wrong password, then the right one."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp(prefix="app-server-token-"))
+        (cls.dir / "settings.json").write_text(json.dumps({"token": TOKEN}))
+        cls.port, cls.http, cls.control, cls.asr = free_port(), free_port(), free_port(), free_port()
+        cls.proc = subprocess.Popen(
+            [sys.executable, "-u", str(SERVER_DIR / "app_server.py"), "--apps", str(SERVER_DIR / "example-apps"),
+             "--settings", str(cls.dir / "settings.json"), "--listen", "127.0.0.1", "--port", str(cls.port),
+             "--http-port", str(cls.http), "--control-port", str(cls.control), "--uploads", str(cls.dir / "uploads"),
+             "--asr-port", str(cls.asr), "--codec", "protoc", "--protoc", PROTOC, "--proto", str(PROTO)],
+            stdout=open(cls.dir / "server.log", "w"), stderr=subprocess.STDOUT)
+        cls.codec = app_server.Codec(PROTOC, PROTO, "protoc")
+        deadline = time.time() + 20
+        while "listening on" not in (cls.dir / "server.log").read_text():
+            if time.time() > deadline or cls.proc.poll() is not None:
+                raise RuntimeError("the server didn't start: " + (cls.dir / "server.log").read_text())
+            time.sleep(0.2)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=10)
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def server_log(self):
+        return (self.dir / "server.log").read_text()
+
+    def status(self, path, headers=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.http}{path}", headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def log_in(self, password):
+        """Play the controller: answer the challenge with md5(password + challenge)."""
+        import hashlib
+        rabbit = FakeController(self.port, self.codec)
+        msg = rabbit.until(r"authenticationToken")
+        challenge = re.search(r'token: "([^"]*)"', msg).group(1)
+        msg_id = re.search(r'^id: "([^"]*)"', msg, re.M).group(1)
+        answer = hashlib.md5((password + challenge).encode()).hexdigest()
+        rabbit.send(f'id: "c-auth" correlationId: "{msg_id}" '
+                    f'authenticationResponse {{ login: "lapinlibre" authentication: "{answer}" }}')
+        return rabbit
+
+    def asr_answered(self):
+        """Does the speech-recognition server answer a session (answer setting "first")?"""
+        import asr_server
+        grammar = "#ABNF 1.0 UTF-8;\r\nroot $A;\r\npublic $A = hello;\r\n"
+        with socket.create_connection(("127.0.0.1", self.asr), timeout=5) as sock:
+            sock.sendall(struct.pack(">I", len(g := asr_server.length_field(1, grammar.encode()))) + g)
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                try:
+                    a = asr_server.length_field(2, bytes(1024))
+                    sock.sendall(struct.pack(">I", len(a)) + a)
+                    sock.settimeout(0.05)
+                    data = sock.recv(4096)
+                    if data:
+                        return True
+                    return False        # closed without an answer
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return False
+        return False
+
+    def test_1_http_needs_the_token_before_any_login(self):
+        self.assertEqual(self.status("/text"), 401)
+        self.assertEqual(self.status("/text", {"X-LapinLibre-Token": TOKEN}), 200)
+        self.assertEqual(self.status("/text", {"Authorization": f"Bearer {TOKEN}"}), 200)
+        self.assertEqual(self.status(f"/text?token={TOKEN}"), 200)
+        self.assertEqual(self.status("/text", {"X-LapinLibre-Token": TOKEN + "x"}), 401)
+        self.assertEqual(self.status("/text?token="), 401)
+        self.assertEqual(self.status("/file/hello/1/get"), 401)
+        self.assertIn("refused (no token)", self.server_log())
+
+    def test_2_speech_recognition_refused_before_any_login(self):
+        self.assertFalse(self.asr_answered())
+        self.assertIn("refused (not the rabbit", self.server_log())
+
+    def test_3_wrong_password_is_refused(self):
+        rabbit = self.log_in("lapinlibre")
+        with self.assertRaises((EOFError, ConnectionError)):
+            rabbit.until(r"^config \{", timeout=5)
+        rabbit.close()
+        self.assertIn("login refused from 127.0.0.1", self.server_log())
+        self.assertEqual(self.status("/text"), 401)
+
+    def test_4_the_token_logs_in_and_lets_the_rabbit_in(self):
+        rabbit = self.log_in(TOKEN)
+        try:
+            rabbit.until(r"^config \{", timeout=10)
+            self.assertIn("token checked, 127.0.0.1 may use the servers", self.server_log())
+            # The rabbit's own address now needs no token, for downloads, applications and speech.
+            self.assertEqual(self.status("/text"), 200)
+            self.assertEqual(self.status("/file/hello/1/get"), 200)
+            self.assertTrue(self.asr_answered())
+        finally:
+            rabbit.close()
+
+
+class AccessTest(unittest.TestCase):
+    """app_server.Access and the token helpers, without a server."""
+
+    class Apps:
+        def __init__(self, settings):
+            self.settings = settings
+
+    def test_without_a_token_all_may(self):
+        access = app_server.Access(self.Apps({}))
+        self.assertTrue(access.allows("10.0.0.9"))
+        self.assertTrue(access.answer_ok("abc", "anything"))
+        self.assertTrue(app_server.Access(self.Apps({"token": ""})).allows("10.0.0.9"))
+
+    def test_with_a_token(self):
+        import hashlib
+        access = app_server.Access(self.Apps({"token": TOKEN}))
+        self.assertFalse(access.allows("10.0.0.9"))
+        self.assertTrue(access.allows("10.0.0.9", {"X-LapinLibre-Token": TOKEN}))
+        self.assertTrue(access.allows("10.0.0.9", {"Authorization": f"bearer {TOKEN}"}))
+        self.assertTrue(access.allows("10.0.0.9", {}, f"a=1&token={TOKEN}"))
+        self.assertFalse(access.allows("10.0.0.9", {"Authorization": f"Basic {TOKEN}"}))
+        self.assertFalse(access.allows("10.0.0.9", {}, "token=" + TOKEN.lower()))
+        access.rabbits = {"10.0.0.9"}
+        self.assertTrue(access.allows("10.0.0.9"))
+        self.assertFalse(access.allows("10.0.0.8"))
+        self.assertTrue(access.answer_ok("c1", hashlib.md5((TOKEN + "c1").encode()).hexdigest()))
+        self.assertFalse(access.answer_ok("c1", hashlib.md5(("lapinlibre" + "c1").encode()).hexdigest()))
+        self.assertFalse(access.answer_ok("c1", ""))
+
+    def test_made_tokens_fit_the_install(self):
+        tokens = {app_server.make_token() for _ in range(20)}
+        self.assertEqual(len(tokens), 20)
+        for t in tokens:
+            self.assertRegex(t, app_server.TOKEN_RE)
+        self.assertRegex(TOKEN, app_server.TOKEN_RE)
+
+    def test_the_token_is_not_signed(self):
+        import rest_api
+        params = {"apikey": "a", "installid": "i", "once": "1", "timestamp": "5"}
+        import base64
+        import hmac
+        query = "&".join(f"{k}={params[k]}" for k in sorted(params))
+        sig = base64.b64encode(hmac.new(b"s3cret", query.encode(), "sha1").digest()).decode()
+        self.assertTrue(rest_api.signature_ok({**params, "signature": sig, "token": TOKEN}, "s3cret"))
+
+
 class CallbackReceiver:
     """An external application's server: collects what the platform POSTs to its callback."""
 

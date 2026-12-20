@@ -22,6 +22,35 @@ This section gives the procedures for the usual tasks. Replace `<password>` with
 4. Start the rabbit. At the start, the rabbit changes the password into a hash and deletes the plain text.
 5. To remove the password, leave `WEB_PASSWORD=` empty and run the install again. The page then has no login.
 
+### Set the rabbit's time zone and sleep times
+
+1. Open the web page and go to **Clock**.
+2. Choose the time zone.
+3. For each day, type a wake-up time and a sleep time, or leave both empty.
+4. Click **Save**. The time zone applies at once.
+
+The rabbit goes to sleep and wakes up at these times by itself, as the Sleep buttons do, even when the app server is off. Leave `timezone` and `wakeup` out of the app server's settings, so the server doesn't change them (see [app-server.md](app-server.md#schedules-and-time-zones)).
+
+### Update the rabbit from the page
+
+1. On the computer, build LapinLibre (`./build.sh`) and start the app server with `--updates out/usbkey` (the key's folder).
+2. Put a USB key in the rabbit, with twice the build's size free (about 100 MB).
+3. Open the rabbit's web page, go to **Update** and click **Check**. The page shows the installed build and the offered one.
+4. Click **Download and install**. Within a minute the rabbit downloads the build to its key, checks each file's MD5, and restarts into the key's install (see [install.md](install.md)). The key's `lapinlibre.txt` stays as it was.
+
+If a file is damaged or the key is full, the key keeps its old files and the page says why.
+
+### Change the rabbit's settings from the page
+
+1. Open the web page and go to **Settings**. The form shows the current values. It never shows a password: a field that has one says so.
+2. Change what you want. A changed field gets an orange border. Leave the other fields as they are.
+3. Click **Apply and restart**. The rabbit checks the values with the USB key's own rules and refuses a bad one at once. Then it restarts and applies the settings at the start, as root. **Save without restart** keeps them for the next start.
+4. The section shows when the settings are waiting, and how the last ones went: applied, failed, or `network reverted`.
+
+A new Wi-Fi network is a trial. If the rabbit gets no address with it in 2 minutes, it puts the old network back and restarts. To change the Wi-Fi or the fixed address, type the Wi-Fi password again.
+
+**Backup** saves the form as a `lapinlibre.txt` without the passwords and the token. **Restore** reads such a file (or the key's own `lapinlibre.txt`) and fills the form. Nothing changes until you apply it.
+
 ### Change the LED colour
 
 1. Open the web page.
@@ -76,6 +105,20 @@ curl -u admin:<password> --data-urlencode "url=http://radio.example/stream.mp3" 
 ```sh
 curl -u admin:<password> "http://lapinlibre.local/cgi-bin/sound_control?cmd=stop"
 ```
+
+### Set the volume
+
+1. Open the web page.
+2. In the Sound section, move the volume slider and let it go. The rabbit takes the new level at once, for the music, the speech and the sounds.
+
+To do the same from a command line, type:
+
+```sh
+curl -u admin:<password> "http://lapinlibre.local/cgi-bin/volume_set?level=60"
+curl -u admin:<password> http://lapinlibre.local/cgi-bin/volume
+```
+
+The rabbit keeps the level and sets it again at each start.
 
 ### Set up the clock, moods, stories, sounds and radio stations
 
@@ -296,15 +339,18 @@ The page loads `status` first, and again every 30 s while the page is visible, a
 |---|---|---|
 | Status | Shows the rabbit, the network, the system, the servers and the daemons. Warns when telnet is on. | `status` |
 | Sleep | Go to sleep, wake up, wake up silently. | `sleep`, `wakeup` |
+| Clock | The local time; the time zone (from `/etc/timezone.list`); a wake-up and a sleep time for each day. | `lapinlibre/clock`, `lapinlibre/clock_set` |
 | LED | Colour swatches, colour, pulse, second colour, period; set or turn off. Shows the LED that the API set last. | `leds` |
 | Ears | Move to two positions (0 to 16), with or without recalibration; recalibrate; random; turn the API's ear moves off or on. | `ears`, `ears_reset`, `ears_random`, `ears_mode` |
-| Sound | The list of sounds with a play button; play a URL; pause or resume, stop, previous, next. | `sound_list`, `sound`, `sound_control` |
+| Sound | The volume slider (sent when it is let go); the list of sounds with a play button; play a URL; pause or resume, stop, previous, next. | `volume`, `volume_set`, `sound_list`, `sound`, `sound_control` |
 | Speech | Speak a text with a voice from the list; say the time. | `voice_list`, `tts`, `apps/clock` |
 | Camera | Take a picture; show a live picture that is not stored; the gallery; delete one picture or all of them. | `snapshot`, `snapshot_view`, `snapshot_list`, `snapshot_get`, `lapinlibre/snapshot_delete`, `clear_snapshots` |
 | RFID tags | Learn tags with a countdown; the tag list; edit a tag (name, colour, action); test a URL; remove the action; forget a tag or all tags. | `rfid_start_record`, `rfid_stop_record`, `rfid_list_ext`, `rfid_rename`, `rfid_assign_karotz`, `rfid_assign_url`, `rfid_test_url`, `rfid_unassign`, `rfid_delete`, `clear_rfid` |
 | Radio, moods and stories | The lists from the USB key, each with a play button; a random mood. Tells how to make the files when a list is empty. | `radios_list`, `moods_list`, `stories_list`, `sound`, `apps/moods`, `stories` |
 | Logs | Show the system, kernel or `mpd` log (1 to 1000 lines); save it as a file. | `lapinlibre/logs` |
 | SSH | Shows if SSH logins are possible, the commands to connect, the installed keys and the host key fingerprints. | `lapinlibre/ssh` |
+| Settings | The rabbit's settings (Wi-Fi, fixed address, name, language, servers, token, web password, telnet), sent with or without a restart; the waiting settings and the last outcome; save the form as a `lapinlibre.txt` without secrets, or fill it from one. | `lapinlibre/settings`, `lapinlibre/settings_apply` |
+| Update | The installed build, the one the app server offers, the USB key's free space, and the update's progress; download and install. | `lapinlibre/update`, `lapinlibre/update_start` |
 | Restart | Restart the rabbit after a confirmation, then wait until it answers again (5 minutes at most). | `reboot`, `lapinlibre/status` |
 
 After each action, the section shows "The URL of this action": the `GET` URL that does the same action. The URL never contains a password; the page shows `<password>` in its place.
@@ -339,7 +385,11 @@ While the moves are off, `ears`, `ears_random` and `ears_reset` answer with the 
 | `sound` (change, hardware) | `id` a sound's name, or `url` an `http://` or `https://` URL (one of the two) | Stops the playback (`Multimedia.stop`), then plays the file or the URL (a file, a stream or a playlist) (`Multimedia.play`). Answers when the playback starts. | `return`; with `url`, also `url` |
 | `sound_list` (read) | none | Lists the sounds `sound` plays: the `.mp3` and `.wav` files of `/mnt/usbkey/sounds`, then of `/usr/karotz/sounds`; each name once, sorted. | `sounds`: a list of `{"id": name}` |
 | `sound_control` (change, hardware) | `cmd`: `pause`, `resume`, `stop`, `quit`, `next` or `previous` (required) | Controls the playback of `multimedia-daemon`. `pause` pauses, or resumes what the API paused last (a toggle). `quit` is the same as `stop`. | `return`, `cmd` |
+| `volume` (read) | none | The loudness that `volume_set` kept in `/usr/etc/conf/web/volume`. A missing or damaged file gives 100. | `volume` (0 to 100), `kept` (`1` when a level is kept, else `0`), `return` |
+| `volume_set` (change) | `level` 0 to 100 (required) | Sets the loudness of all that the rabbit plays (music, speech, sounds) with `/usr/karotz/bin/volume`, then keeps it in `/usr/etc/conf/web/volume`, written only when it changes. Works while the rabbit sleeps. | `return`, `volume` |
 | `radios_list` (read) | none | Lists the stations in `radios.txt` on the USB key: one `name|url` for each line; blank lines, `#` lines and lines with a bad URL are skipped; 500 stations at most. `sound?url=` plays a station. Empty without a USB key. | `streams`: a list of `{"id": number, "name", "url"}`, numbered from 1 |
+
+The volume is the codec's master volume (UDA134x, register `DATA000`), set through the OSS mixer `/dev/mixer`, which mdev gives to the group `web` (mode 0660). Levels 1 to 100 attenuate by 40 dB to 0 dB, in equal steps of about 0.4 dB; level 0 is silent. 100 is the codec's full volume, which the rabbit has without a kept level. `S40lapinlibre` sets the kept level again at each start, before the daemons. The tool never writes the register value 63: LapinLibre's codec driver takes it as the start of an extended-register write.
 
 A sound's name has 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` and `-`. The USB key comes first; for each folder, `.mp3` comes before `.wav`. [sound-map.md](sound-map.md) lists the rabbit's own sounds. A URL has 1024 bytes at most, a host name or IPv4 address, an optional port, and only URL characters and `%XX` escapes.
 
@@ -488,6 +538,12 @@ With `format=xml`, the answer is `<?xml ...?><OPENKAROTZ>` with the elements `VE
 | `lapinlibre/tag_action` (read) | `tag` (required) | A learned tag's action, for the page's tag editor. Never sends a stored password. | `return`, `tag`, `cmd` (`0` none, `3` a URL request, `5` one of the API's endpoints); for `5`: `endpoint` and `query`; for `3`: `url`, `user` and `password_set` (`1` when a password is stored) |
 | `lapinlibre/snapshot_delete` (change) | `filename` (required): a picture's name as `snapshot` gave it (`snapshot_<time>.jpg`) | Deletes that stored picture and its thumbnail. Any other name, or one not stored, is refused. | `return`, `filename` |
 | `lapinlibre/ssh` (read) | none | What the SSH section of the page shows. Never sends a key itself. | `return`, `enabled` (`1` when `/usr/karotz/.ssh/authorized_keys` has a key, as `/var/run/ssh/authorized_keys` shows it), `keys` (a list of `{"type", "comment", "fingerprint"}`), `host_keys` (a list of `{"type", "fingerprint"}` of the keys in `/usr/etc/conf/dropbear`, from their public lines in `/var/run/ssh/host_keys`), `hostname`, `ip`, `users` (`["root","karotz"]`), `telnet` |
+| `lapinlibre/clock` (read) | `zones` 1 adds the list of zones (0) | The rabbit's own time zone and times, from `/usr/etc/conf/web/clock.conf`. | `return`, `zone` (empty when none is kept), `tz` (the first line of `/etc/TZ`), `time` (local, `YYYY-MM-DD HH:MM`), `days` (7 of `{"day": 0-6, "wake": "HH:MM", "sleep": "HH:MM"}`, 0 is Sunday, empty times for none), with `zones=1`: `zones` (the names of `/etc/timezone.list`) |
+| `lapinlibre/clock_set` (change) | `zone`: a name of `/etc/timezone.list` (empty keeps it); `days` 1: the times below replace all the kept ones (0 keeps them); `wake_D` and `sleep_D` for D 0 to 6: `HH:MM`, both or neither | Keeps the zone and times in `clock.conf` and writes the zone's POSIX rule to `/etc/TZ` at once. `clock_tick.sh` (cron, every minute, as root) runs `wakeup` or `sleep` as the user `web` at those times. | `return`, `zone`, `time` |
+| `lapinlibre/update` (read) | none | The installed build, and the build the app server offers (`<url_app>/updates/latest.txt`, 5 s at most). | `return`, `installed_id`, `installed_version`, `server` (`url_app`), `offered_id`, `offered_version`, `offered_size` (bytes), `available` (`1` when the offered id isn't the installed one), `usb`, `usb_free_kb`, `state` (`waiting`, `checking`, `downloading N/M`, `restarting`, `failed: <why>`, or empty) |
+| `lapinlibre/update_start` (change) | `build_id` (required): the offered id | Needs a USB key and no update under way. Writes `/usr/etc/conf/web/update.request`. `update_tick.sh` (cron, every minute, as root) downloads the listed files to `<key>/.lapinlibre-update` (with the token when one is set), checks each MD5, moves them to the key's root (never `lapinlibre.txt`) and restarts; `linuxrc` then runs the key's install. | `return`, `build_id` |
+| `lapinlibre/settings` (read) | none | The settings the Settings section shows. Never sends a password or the token, only whether one is set. | `return`, `hostname`, `language`, `wifi_ssid`, `address_mode` (`dhcp` or `fixed`), `ip`, `netmask`, `gateway`, `dns`, `server`, `tts_server`, `asr_server`, `web_password`, `server_token`, `telnet` (each `1` when set or on), `pending` (`1` when settings wait for the next start), `last_apply` (`applied`, `failed`, `network reverted` or empty) |
+| `lapinlibre/settings_apply` (change) | Any of the keys of `lapinlibre.txt` in lower case: `wifi_ssid`, `wifi_password`, `ip`, `netmask`, `gateway`, `dns`, `hostname`, `language`, `server`, `tts_server`, `asr_server`, `server_token`, `web_password`, `telnet` (`yes` or `no`); `web_password_off` `1` removes the web password; `restart` `0` keeps the settings without a restart (default `1`). An empty value keeps the rabbit's. | Writes the values as `/usr/etc/conf/web/pending.txt` (mode 0600) after `applysettings.sh --check-pending` has checked them; a bad value is refused with the check's message and nothing is kept. Then restarts the rabbit 10 s later, unless `restart=0`. At the next start, `linuxrc` applies the file with `applysettings.sh --pending` and writes the outcome to `pending.result`. A new Wi-Fi network is tried for 2 minutes by `startup.sh`, which puts the old one back on failure. | `return`, `restart` |
 
 The fingerprints are SHA-256, in the form `SHA256:<base64>`.
 
@@ -511,6 +567,7 @@ The fields of `lapinlibre/status`:
 | `controller` | The controller's state in words: `connecting`, `connected`, `available`, `updating`, `updating configuration`, `interactive`, `leaving interactive mode`, `disconnected`, `asleep`, `waking up`, `state <n>` or `not running`. |
 | `daemons` | An object with `1` or `0` for each program: `led`, `rfid`, `webcam`, `button`, `ears`, `multimedia`, `voice`, `scheduler`, `serial`, `k2k` (each `<name>-daemon`), `controller`, `mpd`, `mdnsd`. |
 | `ssh`, `telnet` | `1` when SSH logins are possible; `1` when telnet is on. |
+| `setup_wifi` | The setup Wi-Fi's name while it is open (`/var/run/setup-ap.on`), else empty. The page then shows a banner. |
 | `web_user` | `admin` when a web password is set, else empty. |
 
 ### Compatibility

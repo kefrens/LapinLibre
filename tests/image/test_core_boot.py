@@ -10,6 +10,7 @@ Needs the network (or the download cache) for the pinned RT73 firmware.
 import contextlib
 import io
 import shutil
+import re
 import subprocess
 import sys
 import tempfile
@@ -436,6 +437,245 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(rc, 1)
 
 
+class NetworkTrialTest(unittest.TestCase):
+    """startup.sh's network_first: new Wi-Fi settings from the web page are kept when they give an
+    address, else the old ones come back and the rabbit restarts."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        (sb / "usr/etc/conf/web").mkdir(parents=True)
+        self.log = sb / "actions.log"
+        stub(sb / "bin/reboot", f'echo reboot >> {self.log}')
+        script = sandboxed("startup.sh", sb, ("/usr/etc/conf", "/karotz/scripts/network.sh"))
+        body = re.search(r"(?ms)^network_first\(\) \{.*?^\}\n", script).group(0)
+        head = "".join(line + "\n" for line in script.splitlines() if re.match(r"(CONF|TRIAL|TRIAL_WAIT|RESULT|NETWORK_WAIT)=", line))
+        self.script = f"PATH={sb}/bin:$PATH\nlog() {{ :; }}\n{head}{body}network_first; echo rc=$? >> {self.log}\n"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_first(self, works):
+        stub(self.sb / "karotz/scripts/network.sh", f'echo "network $1" >> {self.log}; exit {0 if works else 1}')
+        subprocess.run(["sh", "-c", self.script], capture_output=True, timeout=30)
+        return self.log.read_text().splitlines()
+
+    def conf(self, name):
+        path = self.sb / "usr/etc/conf" / name
+        return path.read_text() if path.exists() else None
+
+    def trial(self):
+        for name, text in (("wpa.conf", "new\n"), ("wpa.conf.prev", "old\n"), ("network.conf", "IP=new\n"),
+                           ("network.conf.prev", "IP=old\n"), ("network.trial", "")):
+            (self.sb / "usr/etc/conf" / name).write_text(text)
+
+    def test_no_trial_is_the_usual_start(self):
+        actions = self.run_first(True)
+        self.assertEqual(actions[-1], "rc=0")
+        self.assertNotIn("network 120", actions)
+
+    def test_working_settings_are_kept(self):
+        self.trial()
+        actions = self.run_first(True)
+        self.assertEqual(actions, ["network 120", "rc=0"])
+        self.assertEqual((self.conf("wpa.conf"), self.conf("wpa.conf.prev"), self.conf("network.trial")), ("new\n", None, None))
+
+    def test_failing_settings_are_put_back(self):
+        self.trial()
+        actions = self.run_first(False)
+        self.assertEqual(actions, ["network 120", "reboot"])
+        self.assertEqual((self.conf("wpa.conf"), self.conf("network.conf"), self.conf("network.trial")), ("old\n", "IP=old\n", None))
+        self.assertEqual(self.conf("web/pending.result"), "network reverted\n")
+
+
+class ClockTickTest(unittest.TestCase):
+    """clock_tick.sh: at today's wake-up or sleep minute in clock.conf, the web API's endpoint runs
+    as the user web; at any other minute, nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        (sb / "usr/etc/conf/web").mkdir(parents=True)
+        (sb / "usr/share/lapinlibre").mkdir(parents=True)
+        (sb / "usr/share/lapinlibre/web.sh").write_text("WEB_USER=admin\n")
+        self.log = sb / "actions.log"
+        stub(sb / "bin/logger", "exit 0")
+        stub(sb / "bin/setuidgid", f'echo "as $1: $(echo "$@" | grep -o "REMOTE_USER=[a-z]*") $(echo "$@" | grep -o "SCRIPT_NAME=[^ ]*")" >> {self.log}')
+        self.script = sandboxed("clock_tick.sh", sb, ("/usr/etc/conf", "/usr/share/lapinlibre", "/usr/www"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tick(self, now):
+        stub(self.sb / "bin/date", f'echo "{now}"')
+        subprocess.run(["sh", "-c", f"PATH={self.sb}/bin:$PATH\n" + self.script], capture_output=True, timeout=30)
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_no_file_does_nothing(self):
+        self.assertEqual(self.tick("1 07:00"), [])
+
+    def test_wake_and_sleep_minutes(self):
+        (self.sb / "usr/etc/conf/web/clock.conf").write_text("zone=Europe/Paris\nwake_1=07:00\nsleep_1=22:30\nwake_2=06:00\n")
+        self.assertEqual(self.tick("1 06:59"), [])
+        self.assertEqual(self.tick("2 07:00"), [])
+        self.assertEqual(self.tick("1 07:00"), ["as web: REMOTE_USER=admin SCRIPT_NAME=/cgi-bin/wakeup"])
+        self.assertEqual(self.tick("1 22:30")[-1], "as web: REMOTE_USER=admin SCRIPT_NAME=/cgi-bin/sleep")
+
+    def test_startup_schedules_the_tick(self):
+        text = (ROOT / "image/core/rootfs/karotz/scripts/startup.sh").read_text()
+        self.assertIn('echo "* * * * * /karotz/scripts/clock_tick.sh" >> /usr/spool/cron/crontabs/root', text)
+        self.assertIn("chgrp web /etc/TZ && chmod 664 /etc/TZ", text)
+
+
+class UpdateTickTest(unittest.TestCase):
+    """update_tick.sh: an update asked for on the web page, downloaded to the USB key from a stand-in
+    server (curl serves files from a folder), checked, put in place, then a restart."""
+
+    FILES = {"build_id": b"0123456789abcdef\n", "install.conf": b"BUILD_ID=0123456789abcdef\n", "zImage": b"kernel" * 100,
+             "sound/ok.mp3": b"ID3 sound"}
+
+    def setUp(self):
+        import hashlib
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        for d in ("usr/etc/conf/web", "mnt/usbkey", "var/run", "tmp", "proc", "served/updates/files/sound"):
+            (sb / d).mkdir(parents=True)
+        (sb / "proc/mounts").write_text(f"/dev/uba1 {sb}/mnt/usbkey vfat rw 0 0\n")
+        (sb / "mnt/usbkey/lapinlibre.txt").write_text("WIFI_SSID=home\n")
+        (sb / "mnt/usbkey/zImage").write_bytes(b"old kernel")
+        lines = ["build_id 0123456789abcdef", "version v0.3.0", f"size {sum(len(v) for v in self.FILES.values())}"]
+        for name, data in self.FILES.items():
+            (sb / "served/updates/files" / name).write_bytes(data)
+            lines.append(f"file {hashlib.md5(data).hexdigest()} {len(data)} {name}")
+        lines.append("file 00 1 lapinlibre.txt")
+        (sb / "served/updates/latest.txt").write_text("\n".join(lines) + "\n")
+        self.log = sb / "actions.log"
+        stub(sb / "bin/logger", f'shift 2; echo "log $*" >> {self.log}')
+        stub(sb / "bin/reboot", f'echo reboot >> {self.log}')
+        stub(sb / "bin/df", 'echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "/dev/uba1 8000000 1000 7999000 1% /mnt/usbkey"')
+        stub(sb / "bin/curl", f'out="" url="" prev=""\nfor a; do [ "$prev" = -o ] && out=$a; prev=$a; url=$a; done\n'
+                              f'echo "curl $*" >> {self.log}\n'
+                              f'f={sb}/served/${{url#http://192.168.1.10:8080/}}\n[ -f "$f" ] || exit 22\ncat "$f" > "$out"')
+        self.script = sandboxed("update_tick.sh", sb, ("/usr/etc/conf", "/mnt/usbkey", "/var/run", "/tmp/update-list.txt", "/proc/mounts"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tick(self):
+        subprocess.run(["sh", "-c", f"PATH={self.sb}/bin:$PATH\n" + self.script], capture_output=True, timeout=60)
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def request(self, build_id="0123456789abcdef"):
+        (self.sb / "usr/etc/conf/web/update.request").write_text(f"url=http://192.168.1.10:8080\nbuild_id={build_id}\n")
+
+    def state(self):
+        return (self.sb / "usr/etc/conf/web/update.state").read_text().strip()
+
+    def test_nothing_asked(self):
+        self.assertEqual(self.tick(), [])
+
+    def test_download_check_and_restart(self):
+        self.request()
+        actions = self.tick()
+        self.assertEqual(actions[-1], "reboot")
+        self.assertEqual(self.state(), "restarting")
+        for name, data in self.FILES.items():
+            self.assertEqual((self.sb / "mnt/usbkey" / name).read_bytes(), data, name)
+        self.assertEqual((self.sb / "mnt/usbkey/lapinlibre.txt").read_text(), "WIFI_SSID=home\n")
+        self.assertFalse((self.sb / "mnt/usbkey/.lapinlibre-update").exists())
+        self.assertFalse((self.sb / "usr/etc/conf/web/update.request").exists())
+        self.assertNotIn("lapinlibre.txt", "\n".join(a for a in actions if a.startswith("curl")))
+
+    def test_token_is_sent(self):
+        (self.sb / "usr/etc/conf/server_token").write_text("")
+        (self.sb / "usr/etc/conf/account.conf").write_text("[account]\nid=lapinlibre\npwd=ABCDE-FGHJK\n")
+        self.request()
+        self.assertIn("X-LapinLibre-Token: ABCDE-FGHJK", "\n".join(self.tick()))
+
+    def test_damaged_file_leaves_the_key_as_it_was(self):
+        (self.sb / "served/updates/files/zImage").write_bytes(b"tampered")
+        self.request()
+        actions = self.tick()
+        self.assertNotIn("reboot", actions)
+        self.assertEqual(self.state(), "failed: zImage is damaged (MD5)")
+        self.assertEqual((self.sb / "mnt/usbkey/zImage").read_bytes(), b"old kernel")
+        self.assertFalse((self.sb / "mnt/usbkey/build_id").exists())
+        self.assertFalse((self.sb / "mnt/usbkey/.lapinlibre-update").exists())
+
+    def test_other_build_or_no_key(self):
+        self.request("ffffffffffffffff")
+        self.tick()
+        self.assertIn("another build", self.state())
+        (self.sb / "proc/mounts").write_text("rootfs / rootfs rw 0 0\n")
+        self.request()
+        self.tick()
+        self.assertEqual(self.state(), "failed: no USB key")
+
+    def test_startup_schedules_the_tick(self):
+        text = (ROOT / "image/core/rootfs/karotz/scripts/startup.sh").read_text()
+        self.assertIn('echo "* * * * * /karotz/scripts/update_tick.sh" >> /usr/spool/cron/crontabs/root', text)
+
+
+class SetupApTest(unittest.TestCase):
+    """setup_ap.sh with stand-in network tools: the open network's name and settings, the address,
+    DHCP and DNS, the marker the page reads, and everything stopped at the end."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        for d in ("var/run", "var/lib", "sys/class/net/wlan0"):
+            (sb / d).mkdir(parents=True)
+        (sb / "sys/class/net/wlan0/address").write_text("00:0e:8e:12:ab:cd\n")
+        self.log = sb / "actions.log"
+        for tool in ("ifconfig", "killall", "udhcpd", "logger"):
+            stub(sb / "bin" / tool, f'echo "{tool} $*" >> {self.log}')
+        stub(sb / "bin/sleep", "exit 0")
+        stub(sb / "bin/pidof", "echo 4242")
+        stub(sb / "bin/dnsd", f'echo "dnsd $*" >> {self.log}')
+        stub(sb / "karotz/bin/led", f'echo "led $*" >> {self.log}')
+        # wpa_supplicant: records its config while the network is up.
+        stub(sb / "bin/wpa_supplicant", f'echo "wpa_supplicant $*" >> {self.log}; '
+                                        f'cp {sb}/var/run/setup-ap/wpa.conf {sb}/wpa.copy; cp {sb}/var/run/setup-ap/udhcpd.conf {sb}/dhcp.copy; '
+                                        'exit ${WPA_FAIL:-0}')
+        self.script = sandboxed("setup_ap.sh", sb, ("/var/run", "/var/lib", "/sys/class", "/karotz/bin"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_ap(self, fail=False):
+        env = {"PATH": f"{self.sb}/bin:/usr/bin:/bin", "WPA_FAIL": "1" if fail else "0"}
+        r = subprocess.run(["sh", "-c", self.script, "setup_ap.sh", "0"], env=env, capture_output=True, timeout=30)
+        return r.returncode, self.log.read_text().splitlines()
+
+    def test_open_network_then_closed(self):
+        rc, actions = self.run_ap()
+        self.assertEqual(rc, 0)
+        wpa = (self.sb / "wpa.copy").read_text()
+        self.assertIn('ssid="LapinLibre-ABCD"', wpa)
+        self.assertIn("mode=2", wpa)
+        self.assertIn("key_mgmt=NONE", wpa)
+        self.assertIn("option dns 192.168.4.1", (self.sb / "dhcp.copy").read_text())
+        self.assertIn("ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up", actions)
+        self.assertTrue(any(a.startswith("wpa_supplicant -B -iwlan0 -Dnl80211") for a in actions))
+        self.assertTrue(any(a.startswith("dnsd -d -c") for a in actions))
+        self.assertTrue(any(a.startswith("led -l 0000FF") for a in actions))
+        self.assertIn("ifconfig wlan0 0.0.0.0 down", actions)
+        self.assertFalse((self.sb / "var/run/setup-ap.on").exists())
+        self.assertFalse((self.sb / "var/run/setup-ap").exists())
+
+    def test_no_access_point_mode(self):
+        rc, actions = self.run_ap(fail=True)
+        self.assertEqual(rc, 1)
+        self.assertFalse(any(a.startswith(("udhcpd", "dnsd")) for a in actions))
+        self.assertFalse((self.sb / "var/run/setup-ap.on").exists())
+
+    def test_startup_opens_it_once_without_a_network(self):
+        text = (ROOT / "image/core/rootfs/karotz/scripts/startup.sh").read_text()
+        self.assertIn("/karotz/scripts/setup_ap.sh $SETUP_AP_MINUTES", text)
+        self.assertIn("SETUP_AP_MINUTES=15", text)
+        self.assertIn("BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT=y", (ROOT / "system/buildroot.config").read_text())
+
+
 BUTTON = "/com/mindscape/karotz/Button"
 KAROTZ = "com.mindscape.karotz.KarotzInterface"
 WATCHER = ROOT / "image/core/usr/scripts/dbus_watcher"
@@ -742,6 +982,9 @@ class S40Test(unittest.TestCase):
              f'p=$1; shift; for a; do last=$a; done\necho "immortaldog ${{last##*/}} $*" >> {self.log}\n'
              'sleep 30 > /dev/null 2>&1 &\necho $! > "$p"')
         stub(sb / "karotz/scripts/web-files.sh", f'echo "web-files" >> {self.log}')
+        # The volume tool: records its level, refuses what isn't 0 to 100 as the real one does.
+        stub(sb / "usr/karotz/bin/volume",
+             f'echo "volume $*" >> {self.log}\ncase $1 in ""|*[!0-9]*) exit 2 ;; esac\n[ "$1" -le 100 ]')
         stub(sb / "bin/dbus-send", 'echo "   boolean true"')
         stub(sb / "bin/uuidgen", "echo 1234")
         stub(sb / "bin/start-stop-daemon", f'echo "start-stop-daemon $*" >> {self.log}')
@@ -750,7 +993,8 @@ class S40Test(unittest.TestCase):
             stub(sb / "usr/scripts" / name, "exit 0")
         script = S40.read_text(encoding="utf-8")
         for path in ("/usr/karotz/uuid.conf", "/usr/etc/conf/playsounds", "/usr/karotz/bin", "/var/run/karotz",
-                     "/usr/sbin/mdnsd", "/var/run/mdnsd.pid", "/usr/scripts/", "/karotz/scripts/web-files.sh"):
+                     "/usr/sbin/mdnsd", "/var/run/mdnsd.pid", "/usr/scripts/", "/karotz/scripts/web-files.sh",
+                     "/usr/etc/conf/web/volume"):
             script = script.replace(path, f"{sb}{path}")
         self.script = sb / "S40lapinlibre"
         self.script.write_text(script, newline="\n")
@@ -793,6 +1037,20 @@ class S40Test(unittest.TestCase):
         self.log.unlink()
         self.run_s40("start")
         self.assertEqual(self.started().count("tag_listener"), 1)
+
+    def test_kept_volume_set_before_the_daemons(self):
+        self.run_s40("start")
+        self.assertNotIn("volume", self.log.read_text())  # none kept: the codec stays as it is
+        (self.sb / "usr/etc/conf/web").mkdir(parents=True)
+        (self.sb / "usr/etc/conf/web/volume").write_text("35\n")
+        self.log.unlink()
+        self.run_s40("start")
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(lines[0], "volume 35")
+        (self.sb / "usr/etc/conf/web/volume").write_text("loud\n")
+        self.log.unlink()
+        self.run_s40("start")
+        self.assertIn("logger -t S40lapinlibre the kept volume couldn't be set", self.log.read_text())
 
     def test_stop_ends_the_listener(self):
         self.run_s40("start")

@@ -300,6 +300,21 @@ class UsbKeyTest(unittest.TestCase):
         self.assertEqual((conf / "account.conf").read_text(), "[account]\nid=lapinlibre\npwd=lapinlibre\n")
         self.assertEqual((conf / "hostname").read_text(), "kitchen\n")
 
+    def test_server_token(self):
+        # SERVER_TOKEN becomes the controller's platform password (0600), which answers the app
+        # server's challenge; a later install without it keeps it.
+        r = self.rabbit("token", rootfs_version="11.03.10.00",
+                        settings=TEST_SETTINGS + "SERVER=192.168.1.10\nSERVER_TOKEN=ABCDE-FGHJK-LMNPQ-RSTUV\n")
+        conf = r.sb / "usr/etc/conf"
+        (conf / "account.conf").write_text("[account]\nid=lapinlibre\npwd=lapinlibre\n", newline="\n")
+        r.boot()
+        self.assert_flashed(r)
+        account = conf / "account.conf"
+        self.assertEqual(account.read_text(), "[account]\nid=lapinlibre\npwd=ABCDE-FGHJK-LMNPQ-RSTUV\n")
+        self.assertEqual(account.stat().st_mode & 0o777, 0o600)
+        self.assertIn("Settings: server token set", r.setuplog())
+        self.assertNotIn("RSTUV", r.setuplog())
+
     def test_no_server_keeps_the_rabbits(self):
         # The install keeps the rabbit's own karotz.conf and voice.conf when
         # lapinlibre.txt names no server; a rabbit with none gets the image's, which name no one's
@@ -325,6 +340,8 @@ class UsbKeyTest(unittest.TestCase):
                 ("short-password", "WIFI_SSID=net\nWIFI_PASSWORD=short\n", "8 to 63"),
                 ("unknown", TEST_SETTINGS + "WIFI_PASWORD=typo\n", "unknown setting WIFI_PASWORD"),
                 ("bad-server", TEST_SETTINGS + "SERVER=http://pc\n", "SERVER must be a host name"),
+                ("short-token", TEST_SETTINGS + "SERVER_TOKEN=abc\n", "SERVER_TOKEN must be"),
+                ("token-space", TEST_SETTINGS + "SERVER_TOKEN=abc def ghi\n", "SERVER_TOKEN must be"),
                 ("bad-language", TEST_SETTINGS + "LANGUAGE=french\n", "LANGUAGE must look like"),
                 ("bad-name", TEST_SETTINGS + "HOSTNAME=My_Rabbit\n", "HOSTNAME must be"),
                 ("short-web-password", TEST_SETTINGS + "WEB_PASSWORD=short\n", "WEB_PASSWORD must be"),

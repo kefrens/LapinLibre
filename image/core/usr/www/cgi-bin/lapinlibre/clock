@@ -1,0 +1,58 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# lapinlibre/clock (read-only): the rabbit's own time zone and its wake-up and sleep times, which
+# it keeps in /usr/etc/conf/web/clock.conf (clock_set) and applies itself: the zone in /etc/TZ,
+# the times through clock_tick.sh, run by cron every minute. Also the local time and, with
+# zones=1, every zone name of /etc/timezone.list for the page's list.
+#   clock.conf: zone=NAME, and wake_D=HH:MM and sleep_D=HH:MM for D 0 (Sunday) to 6.
+. /usr/share/lapinlibre/web.sh
+web_begin read
+CLOCK=$WEB_DATA/clock.conf
+param_flag zones 0
+want_zones=$PV
+
+# conf_time KEY: the HH:MM of KEY in the kept lines, in CT (empty when absent or damaged).
+conf_time() {
+    CT=""
+    case $kept in *"$NL$1="*) CT=${kept#*"$NL$1="}; CT=${CT%%"$NL"*} ;; esac
+    case $CT in [0-2][0-9]:[0-5][0-9]) ;; *) CT="" ;; esac
+}
+
+zone="" kept="$NL"
+if [ -r "$CLOCK" ]; then
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        case $_l in
+        zone=*) _v=${_l#zone=}; case $_v in *[!A-Za-z0-9_+/-]*) ;; *) zone=$_v ;; esac ;;
+        wake_[0-6]=* | sleep_[0-6]=*) kept="$kept$_l$NL" ;;
+        esac
+    done < "$CLOCK"
+fi
+first_line /etc/TZ
+tz=$FL
+
+days=""
+for d in 0 1 2 3 4 5 6; do
+    conf_time wake_$d
+    _w=$CT
+    conf_time sleep_$d
+    days="$days${days:+,}{\"day\":$d,\"wake\":\"$_w\",\"sleep\":\"$CT\"}"
+done
+
+jo_begin
+jo_str zone "$zone"
+jo_str tz "$tz"
+jo_str time "$(date '+%Y-%m-%d %H:%M')"
+jo_raw days "[$days]"
+if [ "$want_zones" = 1 ]; then
+    list=""
+    if [ -r /etc/timezone.list ]; then
+        while IFS=';' read -r _n _rest || [ -n "$_n" ]; do
+            case $_n in '' | *[!A-Za-z0-9_+/-]*) continue ;; esac
+            list="$list${list:+,}\"$_n\""
+        done < /etc/timezone.list
+    fi
+    jo_raw zones "[$list]"
+fi
+jo_str return 0
+web_ok
+reply_json "{$JO}"

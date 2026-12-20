@@ -25,6 +25,7 @@
         <h2>Status</h2>
         <button type="button" id="status-refresh">Refresh</button>
       </div>
+      <p id="setup-wifi" class="warning" hidden>The rabbit couldn't join its Wi-Fi, so it opened its own setup network, <strong id="setup-wifi-name"></strong>, for 15 minutes. Fill in the Wi-Fi in <a href="#settings">Settings</a> and apply: the rabbit restarts with it.</p>
       <p id="telnet-warning" class="warning" hidden>Telnet is on: anyone on your network can get a root shell on this rabbit without a password. Set <code>TELNET=no</code> in <code>lapinlibre.txt</code> and run the install to turn it off.</p>
       <div id="status-groups" class="groups"></div>
       <p id="status-updated" class="note"></p>
@@ -41,6 +42,25 @@
         <button type="button" id="wake-silent">Wake up silently</button>
       </div>
       <p class="note">Asleep, the rabbit takes no LED, ear, sound or speech requests; the camera still works.</p>
+      <p class="result" aria-live="polite"></p>
+    </section>
+
+    <section id="clock" class="card action-card">
+      <div class="title-row">
+        <h2>Clock</h2>
+      </div>
+      <p id="clock-state" class="state"></p>
+      <label class="block">Time zone
+        <select id="clock-zone"></select>
+      </label>
+      <table class="clock-days">
+        <thead><tr><th>Day</th><th>Wake up</th><th>Sleep</th></tr></thead>
+        <tbody id="clock-days"></tbody>
+      </table>
+      <div class="controls">
+        <button type="button" id="clock-save">Save</button>
+      </div>
+      <p class="note">The rabbit sleeps and wakes up at these times by itself, also without the app server. Leave both times empty for a day without them.</p>
       <p class="result" aria-live="polite"></p>
     </section>
 
@@ -97,6 +117,12 @@
     <section id="sound" class="card action-card">
       <div class="title-row">
         <h2>Sound</h2>
+      </div>
+      <div class="controls volume">
+        <label class="grow">Volume of everything the rabbit plays
+          <input id="sound-volume" type="range" min="0" max="100" step="1" value="100">
+        </label>
+        <output id="sound-volume-value" for="sound-volume">100</output>
       </div>
       <ul id="sound-list" class="sound-list"></ul>
       <div class="controls">
@@ -334,6 +360,114 @@
         <h2>SSH</h2>
       </div>
       <div id="ssh-body"></div>
+    </section>
+
+    <section id="settings" class="card action-card">
+      <div class="title-row">
+        <h2>Settings</h2>
+      </div>
+      <p id="settings-state" class="note" aria-live="polite"></p>
+      <form id="settings-form" autocomplete="off">
+        <h3>Wi-Fi and address</h3>
+        <div class="controls">
+          <label class="grow">Wi-Fi network (2.4 GHz)
+            <input id="set-wifi-ssid" type="text" maxlength="32">
+          </label>
+          <label class="grow">Wi-Fi password
+            <input id="set-wifi-password" type="password" maxlength="63" autocomplete="new-password">
+          </label>
+        </div>
+        <div class="controls">
+          <label class="check"><input id="set-fixed" type="checkbox"> Fixed address</label>
+        </div>
+        <div id="set-fixed-fields" class="controls" hidden>
+          <label>Address <input id="set-ip" type="text" inputmode="decimal" placeholder="192.168.1.10"></label>
+          <label>Netmask <input id="set-netmask" type="text" inputmode="decimal" placeholder="255.255.255.0"></label>
+          <label>Gateway <input id="set-gateway" type="text" inputmode="decimal" placeholder="192.168.1.1"></label>
+          <label>DNS <input id="set-dns" type="text" inputmode="decimal" placeholder="192.168.1.1"></label>
+        </div>
+        <p class="note">To change the network or the address, type the Wi-Fi password again. If the rabbit gets no address with the new settings within 2 minutes, it goes back to the old ones and restarts.</p>
+        <h3>Rabbit</h3>
+        <div class="controls">
+          <label class="grow">Name (answers to &lt;name&gt;.local)
+            <input id="set-hostname" type="text" maxlength="63" pattern="[a-z0-9-]*">
+          </label>
+          <label>Language
+            <select id="set-language">
+              <option value="">Unchanged</option>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (UK)</option>
+              <option value="fr-FR">Français</option>
+              <option value="de-DE">Deutsch</option>
+              <option value="es-ES">Español</option>
+              <option value="it-IT">Italiano</option>
+              <option value="nl-NL">Nederlands</option>
+              <option value="pt-PT">Português</option>
+            </select>
+          </label>
+        </div>
+        <h3>App server on your computer</h3>
+        <div class="controls">
+          <label class="grow">Address
+            <input id="set-server" type="text" placeholder="192.168.1.20">
+          </label>
+          <label class="grow">Token
+            <input id="set-server-token" type="password" maxlength="64" autocomplete="new-password">
+          </label>
+        </div>
+        <details>
+          <summary>Speech servers elsewhere</summary>
+          <div class="controls">
+            <label class="grow">Speech server URL
+              <input id="set-tts-server" type="url" placeholder="http://192.168.1.20:8081">
+            </label>
+            <label class="grow">Speech recognition (host:port)
+              <input id="set-asr-server" type="text" placeholder="192.168.1.20:8443">
+            </label>
+          </div>
+        </details>
+        <h3>Security</h3>
+        <div class="controls">
+          <label class="grow">New web password
+            <input id="set-web-password" type="password" maxlength="64" autocomplete="new-password">
+          </label>
+          <label class="check"><input id="set-web-password-off" type="checkbox"> Remove the web password</label>
+          <label>Telnet (tests only)
+            <select id="set-telnet">
+              <option value="">Unchanged</option>
+              <option value="no">Off</option>
+              <option value="yes">On</option>
+            </select>
+          </label>
+        </div>
+        <div class="controls">
+          <button type="button" id="settings-apply">Apply and restart</button>
+          <button type="button" id="settings-save">Save for the next start</button>
+          <button type="button" id="settings-reset">Undo my changes</button>
+        </div>
+      </form>
+      <h3>Backup</h3>
+      <div class="controls">
+        <button type="button" id="settings-download">Download the settings</button>
+        <label class="grow">Restore from a file
+          <input id="settings-file" type="file" accept=".txt,text/plain">
+        </label>
+      </div>
+      <p class="note">The file has the form of the USB key's <code>lapinlibre.txt</code>, without any password or token. A file you restore fills in the form above: check it, then apply.</p>
+      <p class="result" aria-live="polite"></p>
+    </section>
+
+    <section id="update" class="card action-card">
+      <div class="title-row">
+        <h2>Update</h2>
+      </div>
+      <p id="update-state" class="state"></p>
+      <div class="controls">
+        <button type="button" id="update-check">Check</button>
+        <button type="button" id="update-go" hidden>Download and install</button>
+      </div>
+      <p class="note">The app server offers a build when it runs with <code>--updates</code>. The rabbit downloads it to its USB key (which needs twice the build's size free), checks it, and restarts into the key's install. Don't switch it off while the nose is yellow.</p>
+      <p class="result" aria-live="polite"></p>
     </section>
 
     <section id="restart" class="card">

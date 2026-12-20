@@ -9,7 +9,10 @@ their instances, the schedules and the language. This server plays that
 platform:
 
 - it logs the controller in, whatever its id and password (account.conf on the
-  rabbit must still have both, or the controller doesn't answer);
+  rabbit must still have both, or the controller doesn't answer); with a
+  "token" in the settings, only a controller whose password is that token,
+  and then only that rabbit, or a client that gives the token, may use the
+  HTTP port, the speech server and the speech-recognition server;
 - it pushes a configuration made from an applications folder, one
   subfolder per application (descriptor.xml, main.js, ...), and serves each
   one as a zip at <url_app>/file/<apiKey>/<version>/get;
@@ -42,10 +45,13 @@ import argparse
 import datetime
 import email
 import email.policy
+import hashlib
+import hmac
 import io
 import json
 import re
 import secrets
+import shutil
 import socket
 import socketserver
 import struct
@@ -67,6 +73,15 @@ TYPE = "lapinlibre.platform.PlatformMessage"
 # How long after `run` the application starts: `run` pushes a one-shot date
 # schedule this far ahead (see Server.run_app()).
 RUN_DELAY_S = 3
+
+# A token: what the rabbit's install accepts for SERVER_TOKEN= (image/usbkey/applysettings.sh).
+TOKEN_RE = re.compile(r"[A-Za-z0-9._~-]{8,64}")
+
+
+def make_token():
+    """A new token: 4 groups of 5 letters and digits, easy to copy by hand (about 100 bits)."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "-".join("".join(secrets.choice(alphabet) for _ in range(5)) for _ in range(4))
 
 
 def zone_time(t, zone):
@@ -121,6 +136,7 @@ class MessageStore:
 
     def __init__(self, settings):
         self.me = settings.get("rabbit", {"firstname": "my", "lastname": "rabbit", "uuid": "rabbit"})
+        self.source = json.dumps(settings.get("messages", []), sort_keys=True)  # what it was made from
         self.messages = [dict(m) for m in settings.get("messages", [])]
         self.lock = threading.Lock()
 
@@ -366,6 +382,46 @@ class Apps:
         return "scheduleConfig { " + " ".join(parts) + " }"
 
 
+class Access:
+    """Who may use the HTTP port, the speech server and the speech-recognition server.
+
+    Without a "token" in the settings, all clients may (as before). With one, a client may if it is
+    the rabbit whose controller logged in with that token as its password (the address of its
+    connection), or if it gives the token: the header X-LapinLibre-Token, the header
+    "Authorization: Bearer <token>" or the query parameter token. The platform port checks the
+    token itself, in the login (Platform.handle)."""
+
+    def __init__(self, apps):
+        self.apps = apps
+        self.rabbits = set()        # the address of the rabbit that last logged in with the token
+
+    def token(self):
+        t = self.apps.settings.get("token")
+        return t if isinstance(t, str) and t else None
+
+    def allows(self, address, headers=None, query=""):
+        token = self.token()
+        if token is None or address in self.rabbits:
+            return True
+        given = []
+        if headers is not None:
+            given.append(headers.get("X-LapinLibre-Token") or "")
+            auth = headers.get("Authorization") or ""
+            if auth[:7].lower() == "bearer ":
+                given.append(auth[7:].strip())
+        given += urllib.parse.parse_qs(query).get("token", [])
+        return any(hmac.compare_digest(g.encode(), token.encode()) for g in given if g)
+
+    def answer_ok(self, challenge, answer):
+        """The controller's answer to the challenge is md5(password + challenge): is its password the
+        token? True without a token."""
+        token = self.token()
+        if token is None:
+            return True
+        expected = hashlib.md5((token + challenge).encode()).hexdigest()
+        return hmac.compare_digest(expected.encode(), (answer or "").encode())
+
+
 class AppReports:
     """What applications report to /log, kept for appctl.py app-log (the last 1000)."""
 
@@ -398,6 +454,17 @@ class HttpHandler(BaseHTTPRequestHandler):
     apps = None
     uploads = None
     rest = None                 # rest_api.RestApi: /api/karotz/<action>
+    access = None               # Access: with a token, who may use this port
+    admin = None                # admin.Admin: the console at /admin, with its own access rule
+    updates = None              # updates.Updates: the build offered to the rabbit (--updates)
+
+    def refused(self, query):
+        """With a token, a client that isn't the rabbit and gives no token gets 401."""
+        if self.access is None or self.access.allows(self.client_address[0], self.headers, query):
+            return False
+        log(f"http: {self.command} {self.path.partition('?')[0]} from {self.client_address[0]}: refused (no token)")
+        self.reply(401, "token required\n")
+        return True
 
     def reply(self, code, body, ctype="text/plain; charset=UTF-8"):
         data = body.encode() if isinstance(body, str) else body
@@ -409,6 +476,10 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
+        if self.admin is not None and self.admin.handle(self, "GET", path, query):
+            return
+        if self.refused(query):
+            return
         if path.startswith("/api/karotz/") and self.rest is not None:
             code, xml = self.rest.handle(path[len("/api/karotz/"):], query)
             log(f"rest: {path} -> {code}")
@@ -419,6 +490,9 @@ class HttpHandler(BaseHTTPRequestHandler):
             return
         if path == "/text":
             self.reply(200, "hello from the app server")
+            return
+        if path.startswith("/updates/"):
+            self.send_update(path[len("/updates/"):])
             return
         if path == "/log":
             params = urllib.parse.parse_qs(query)
@@ -439,9 +513,41 @@ class HttpHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_update(self, name):
+        """The offered build's list (latest.json) or one of its files (files/<name>)."""
+        manifest = self.updates.manifest() if self.updates is not None else None
+        if manifest is None:
+            self.reply(404, "no build offered (app_server.py --updates DIR)\n")
+            return
+        if name == "latest.json":
+            self.reply(200, json.dumps(manifest), "application/json")
+            return
+        if name == "latest.txt":
+            self.reply(200, self.updates.text())
+            return
+        target = self.updates.path(name[len("files/"):]) if name.startswith("files/") else None
+        if target is None:
+            self.send_error(404)
+            return
+        log(f"updates: sending {target.name} to {self.client_address[0]}")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(target.stat().st_size))
+        self.end_headers()
+        with open(target, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 256 * 1024)
+
     def do_POST(self):
-        path = self.path.partition("?")[0]
+        path, _, query = self.path.partition("?")
         length = int(self.headers.get("Content-Length") or 0)
+        if self.admin is not None and (path == "/admin" or path.startswith("/admin/")):
+            if length > 256 * 1024:
+                self.reply(413, "too large\n")
+                return
+            self.admin.handle(self, "POST", path, query, self.rfile.read(length) if length else b"")
+            return
+        if self.refused(query):
+            return
         body = self.rfile.read(length) if length else b""
         if path == "/log":
             APP_REPORTS.add(body.decode(errors="replace"))
@@ -483,9 +589,13 @@ class HttpHandler(BaseHTTPRequestHandler):
 
 class Platform:
     asr_answer = None           # asr_server.set_answer, with --asr-port
+    mqtt = None                 # mqtt_bridge.Bridge, with "mqtt" in the settings
 
-    def __init__(self, codec, apps, hold=False):
+    def __init__(self, codec, apps, hold=False, access=None):
         self.codec, self.apps = codec, apps
+        self.access = access or Access(apps)
+        self.challenge = None       # the authenticationToken sent to the controller now connected
+        self.peer = None            # its address
         self.hold = hold            # wait for the "login" command before logging the controller in
         self.lock = threading.Condition()
         self.sock = None            # the controller's connection
@@ -537,6 +647,14 @@ class Platform:
                 self.lock.wait(deadline - time.time())
             return self.replies.pop(msg_id, None)
 
+    def renew_store(self):
+        """After a reload: the message store again from the settings only when their "messages"
+        changed, so the messages added, read or deleted since the start stay as they are."""
+        if json.dumps(self.apps.settings.get("messages", []), sort_keys=True) != self.store.source:
+            self.store = MessageStore(self.apps.settings)
+        else:
+            self.store.me = self.apps.settings.get("rabbit", self.store.me)
+
     def push_configuration(self):
         self.send(self.apps.config_text())
         self.send(self.apps.schedule_text())
@@ -573,6 +691,7 @@ class Platform:
                 except OSError:
                     pass
             self.sock, self.logged_in, self.interactive_id = sock, False, None
+            self.peer, self.challenge = address[0], None
         if not self.hold:
             self.log_in()
         try:
@@ -586,9 +705,12 @@ class Platform:
             with self.lock:
                 if self.sock is sock:
                     self.sock, self.logged_in, self.interactive_id = None, False, None
+            if self.mqtt is not None:
+                self.mqtt.tick()
 
     def log_in(self):
-        self.send(f"authenticationToken {{ token: {quote(secrets.token_hex(16))} }}")
+        self.challenge = secrets.token_hex(16)
+        self.send(f"authenticationToken {{ token: {quote(self.challenge)} }}")
 
     @staticmethod
     def recv_exact(sock, n):
@@ -621,13 +743,32 @@ class Platform:
             self.lock.notify_all()
         if self.rest is not None:
             self.rest.forward(text)
+        if self.mqtt is not None:
+            self.mqtt.on_event(one_line)
         if "karotzMessageQuery" in top and msg_id:
             self.answer_message_query(text, msg_id.group(1))
         if "authenticationResponse" in top and not self.logged_in:
             login = re.search(r'login: "([^"]*)"', text)
-            log(f"logged in: {login.group(1) if login else '?'}")
+            answer = re.search(r'authentication: "([^"]*)"', text)
+            if not self.access.answer_ok(self.challenge or "", answer.group(1) if answer else ""):
+                # The rabbit's account.conf pwd (SERVER_TOKEN= in lapinlibre.txt) isn't the token.
+                log(f"login refused from {self.peer}: the rabbit's password is not the token")
+                with self.lock:
+                    sock = self.sock
+                if sock is not None:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                return
+            log(f"logged in: {login.group(1) if login else '?'}"
+                + (f" (token checked, {self.peer} may use the servers)" if self.access.token() else ""))
+            if self.access.token() and self.peer:
+                self.access.rabbits = {self.peer}
             self.logged_in = True
             self.push_configuration()
+            if self.mqtt is not None:
+                self.mqtt.tick()
         if "interactiveMode" in top and "action: STOP" in text:
             self.interactive_id = None
 
@@ -642,16 +783,18 @@ class Platform:
         elif instance not in names:
             raise ValueError(f"{key} has no instance {instance!r} (its instances: {', '.join(names)})")
         zone = self.apps.settings.get("timezone")
-        if not zone:
-            raise ValueError('run needs "timezone" in the settings: the rabbit\'s time zone, by the name '
-                             'its /etc/timezone.list uses (for example "Europe/Paris")')
         # The platform has no "start this application" message, so this is a
         # one-shot date schedule RUN_DELAY_S ahead, in the rabbit's local time
         # (the same scheduleConfig sets its clock and zone). scheduler-daemon
         # drops a fully specified date entry once it has fired, so nothing
         # has to be removed afterwards: a second scheduleConfig would arrive
         # while the application is starting, and could reset the rabbit.
-        when, source = zone_time(time.time() + RUN_DELAY_S, zone)
+        if zone:
+            when, source = zone_time(time.time() + RUN_DELAY_S, zone)
+        else:
+            # The rabbit keeps its own zone (its page's Clock): this computer's is taken for it.
+            when = datetime.datetime.fromtimestamp(time.time() + RUN_DELAY_S)
+            source, zone = "this computer's local time, as the settings have no timezone", "local"
         date = (f"scheduleDate {{ year: {when.year} month: {when.month} day: {when.day} "
                 f"hour: {when.hour} minute: {when.minute} second: {when.second} }}")
         self.send(self.apps.schedule_text([(key, instance, date)]))
@@ -715,7 +858,7 @@ class Platform:
             return "authentication token sent"
         if cmd == "reload":
             self.apps.reload()
-            self.store = MessageStore(self.apps.settings)
+            self.renew_store()
             self.push_configuration()
             return "configuration pushed"
         if cmd == "run":
@@ -822,7 +965,7 @@ class ControlHandler(socketserver.StreamRequestHandler):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--apps", required=True, help="applications folder (one subfolder per application)")
+    p.add_argument("--apps", help="applications folder (one subfolder per application); required")
     p.add_argument("--settings", help="settings file (JSON): instances, schedules, wake-up times, lang")
     p.add_argument("--listen", default="0.0.0.0", help="address for the controller and HTTP (default 0.0.0.0)")
     p.add_argument("--port", type=int, default=9123)
@@ -844,19 +987,46 @@ def main():
                    help="encode/decode with the protobuf package or the protoc command (default: the package if installed)")
     p.add_argument("--protoc", default="protoc", help="the protoc command, when that is the codec")
     p.add_argument("--proto", default=str(DEFAULT_PROTO))
+    p.add_argument("--updates", metavar="DIR",
+                   help="offer the build in DIR (a USB key's folder from build.sh) to the rabbit's page")
+    p.add_argument("--make-token", action="store_true",
+                   help='print a new random token for the settings\' "token" (and SERVER_TOKEN= on the rabbit), then stop')
     a = p.parse_args()
+    if a.make_token:
+        print(make_token())
+        return 0
+    if not a.apps:
+        p.error("the following arguments are required: --apps")
 
     apps = Apps(a.apps, a.settings)
     codec = Codec(a.protoc, a.proto, a.codec)
-    platform = Platform(codec, apps, hold=a.hold)
-    log(f"applications: {', '.join(apps.keys()) or '(none)'}; messages through the {codec.name}")
+    access = Access(apps)
+    token = access.token()
+    if token is not None and not TOKEN_RE.fullmatch(token):
+        log('the settings\' "token" must be 8 to 64 letters, digits, ".", "_", "~" or "-": '
+            "the rabbit's install refuses it")
+    platform = Platform(codec, apps, hold=a.hold, access=access)
+    log(f"applications: {', '.join(apps.keys()) or '(none)'}; messages through the {codec.name}"
+        + ("; token required" if token else "; no token: the servers are open to the network"))
 
     sys.path.insert(0, str(HERE))
+    import mqtt_bridge
+    platform.mqtt = mqtt_bridge.start(platform, apps, log)
     import rest_api
     platform.rest = HttpHandler.rest = rest_api.RestApi(platform, apps, log)
     HttpHandler.apps = apps
+    HttpHandler.access = access
     HttpHandler.uploads = Path(a.uploads)
     HttpHandler.uploads.mkdir(parents=True, exist_ok=True)
+    if a.updates:
+        import updates
+        HttpHandler.updates = updates.Updates(a.updates)
+        offered = HttpHandler.updates.manifest()
+        log(f"updates: offering {offered['build_id']} ({offered['version']})" if offered
+            else f"updates: {a.updates} has no build_id yet")
+    import admin
+    HttpHandler.admin = admin.Admin(platform, apps, access, uploads=a.uploads, log=log, make_token=make_token,
+                                    updates=HttpHandler.updates)
     httpd = ThreadingHTTPServer((a.listen, a.http_port), HttpHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
@@ -874,7 +1044,7 @@ def main():
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import tts_server
         try:
-            tts = tts_server.speech_server(a.listen, a.tts_port)
+            tts = tts_server.speech_server(a.listen, a.tts_port, allow=access.allows)
         except (RuntimeError, OSError) as e:
             log(f"speech server not started: {e}")
         else:
@@ -886,7 +1056,8 @@ def main():
         sys.path.insert(0, str(HERE))
         import asr_server
         try:
-            asr = asr_server.asr_server(a.listen, a.asr_port, a.asr_answer, keep=a.uploads)
+            asr = asr_server.asr_server(a.listen, a.asr_port, a.asr_answer, keep=a.uploads,
+                                        allow=lambda address: access.allows(address))
         except (RuntimeError, OSError) as e:
             log(f"speech recognition not started: {e}")
         else:
@@ -904,6 +1075,7 @@ def main():
     server.listen(5)
     where = a.control_socket or f"127.0.0.1:{a.control_port}"
     log(f"listening on {a.listen}:{a.port} (apps over HTTP on :{a.http_port}{speech}, control on {where})")
+    log(f"console: http://127.0.0.1:{a.http_port}/admin" + ("" if token else " (this computer only until a token is set)"))
     try:
         while True:
             sock, address = server.accept()

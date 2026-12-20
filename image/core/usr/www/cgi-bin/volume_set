@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# volume_set: sets the rabbit's loudness, for all it plays (music, speech, sounds), on the codec
+# (/usr/karotz/bin/volume, through /dev/mixer), and keeps it with the API's data on the flash,
+# written only when it changes; the start-up sets it again (S40lapinlibre). It works while the
+# rabbit sleeps.
+#   level  0 (silent) to 100 (the codec's full volume); required
+. /usr/share/lapinlibre/web.sh
+web_begin change
+param level
+case $? in
+1) web_fail "parameter level is required" ;;
+0) [ -n "$PV" ] || web_fail "parameter level is required" ;;
+esac
+param_int level 0 100 100
+level=$PV
+/usr/karotz/bin/volume "$level" > /dev/null 2>&1 || web_fail "the volume couldn't be set"
+first_line "$WEB_DATA/volume"
+if [ "$FL" != "$level" ]; then
+    mkdir -p "$WEB_DATA" && chmod 700 "$WEB_DATA" && printf '%s\n' "$level" > "$WEB_DATA/volume.new" &&
+        mv -f "$WEB_DATA/volume.new" "$WEB_DATA/volume" || web_fail "the volume is set but couldn't be kept"
+fi
+web_ok
+reply_json "{\"return\":\"0\",\"volume\":\"$level\"}"

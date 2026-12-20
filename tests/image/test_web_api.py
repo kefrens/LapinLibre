@@ -27,6 +27,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
@@ -42,12 +43,14 @@ LIBRARY = ROOT / "image/core/usr/share/lapinlibre/web.sh"
 LIBRARIES = sorted(LIBRARY.parent.glob("web*.sh"))
 READ_ONLY = ["status", "get_version", "get_free_space", "tools_log", "lapinlibre/status", "lapinlibre/logs",
              "lapinlibre/ssh", "lapinlibre/tag_action", "sound_list", "voice_list", "display_cache", "snapshot_list", "snapshot_get", "tools_ps",
-             "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list"]
+             "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list", "volume",
+             "lapinlibre/settings", "lapinlibre/clock", "lapinlibre/update"]
 # The endpoints that drive the rabbit's daemons, and those that change something else.
 HARDWARE = ["leds", "ears", "ears_reset", "ears_random", "sleep", "wakeup", "sound", "sound_control", "tts",
             "snapshot", "snapshot_view", "rfid_start_record", "rfid_stop_record", "apps/moods", "apps/clock", "stories"]
 CHANGES = ["reboot", "ears_mode", "clear_cache", "clear_snapshots", "lapinlibre/snapshot_delete", "setclock", "rfid_rename", "rfid_delete",
-           "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz"]
+           "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz", "volume_set",
+           "lapinlibre/settings_apply", "lapinlibre/clock_set", "lapinlibre/update_start"]
 CGIS = READ_ONLY + HARDWARE + CHANGES
 LISTENER = ROOT / "image/core/usr/scripts/tag_listener"
 # The tools the programs use, besides the stubs.
@@ -65,7 +68,7 @@ BUILD = "v0.9-12-g96f4966"
 LAPINLIBRE_KEYS = ["build", "build_id", "hostname", "ip", "netmask", "gateway", "dns", "address_mode", "wifi_ssid",
                    "wifi_signal", "mac", "time", "timezone", "uptime", "load", "mem_total_kb", "mem_free_kb",
                    "usr_free_kb", "usr_used_percent", "usb_mounted", "language", "app_server", "speech_server",
-                   "controller", "learning_left", "daemons", "ssh", "telnet", "web_user"]
+                   "controller", "learning_left", "daemons", "ssh", "telnet", "setup_wifi", "web_user"]
 STATUS_KEYS = ["version", "ears_disabled", "sleep", "sleep_time", "led_color", "led_pulse", "tts_cache_size",
                "usb_free_space", "karotz_free_space", "eth_mac", "wlan_mac", "nb_tags", "nb_moods", "nb_sounds",
                "nb_stories", "karotz_percent_used_space", "usb_percent_used_space", "data_dir", "return", "lapinlibre"]
@@ -261,6 +264,8 @@ class Sandbox:
                 path.write_text(text.replace("#!/bin/sh\n", "#!/bin/sh\n" + count, 1), newline="\n")
         for src in [*LIBRARIES, LISTENER, *[WWW / "cgi-bin" / c for c in CGIS]]:
             sandbox_copy(src, sb / src.relative_to(ROOT / "image/core"), sb)
+        # The key's settings script, which the rabbit has as /karotz/scripts/applysettings.sh.
+        sandbox_copy(ROOT / "image/usbkey/applysettings.sh", sb / "karotz/scripts/applysettings.sh", sb)
         self.files()
 
     def write(self, rel, text, mode=None):
@@ -336,6 +341,9 @@ class Sandbox:
         w("usr/karotz/sounds/bad name.wav", "RIFF")
         w("usr/karotz/sounds/wakeup.mp3", "ID3")
         w("usr/karotz/sounds/notes.txt", "x")
+        # The volume tool (/usr/karotz/bin/volume): records its level, fails with volume.fail.
+        stub(self.sb / "usr/karotz/bin/volume",
+             f'echo "volume $*" >> {self.actions}\n[ ! -f {self.sb}/volume.fail ]')
         (self.sb / "var/run/karotz").mkdir(parents=True)
         (self.sb / "var/lock").mkdir(parents=True)
         (self.sb / "mnt/usbkey").mkdir(parents=True)
@@ -514,7 +522,7 @@ class EndpointTest(WebApiCase):
                     "mem_total_kb": 59884, "mem_free_kb": 20000, "usr_free_kb": 65332, "usr_used_percent": 42,
                     "usb_mounted": "0", "language": "en-GB", "app_server": "192.168.1.10",
                     "speech_server": "http://192.168.1.10:8081/en", "controller": "available", "learning_left": 0,
-                    "ssh": "0", "telnet": "0", "web_user": "admin"}
+                    "ssh": "0", "telnet": "0", "setup_wifi": "", "web_user": "admin"}
         for key, value in expected.items():
             self.assertEqual(reply[key], value, key)
         self.assertRegex(reply["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$")
@@ -748,15 +756,16 @@ class EndpointTest(WebApiCase):
         page = (WWW / "index.html").read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(src|href)=\"(https?:)?//")
         # Stage 2's sections, each with its place for the result, and the endpoints they use.
-        for section in ("sleep", "led", "ears", "sound", "speech", "camera", "tags", "stick"):
+        for section in ("sleep", "clock", "led", "ears", "sound", "speech", "camera", "tags", "stick", "settings", "update"):
             self.assertRegex(page, rf'<section id="{section}" class="card action-card">')
-        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 8)
+        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 11)
         self.assertIn('id="get-url-template"', page)
         for path in ("leds", "ears", "ears_reset", "ears_random", "ears_mode", "sleep", "wakeup", "sound", "sound_control",
                      "sound_list", "tts", "voice_list", "snapshot", "snapshot_view", "snapshot_list", "snapshot_get",
                      "clear_snapshots", "lapinlibre/snapshot_delete", "status", "rfid_start_record", "rfid_stop_record", "rfid_list_ext", "rfid_rename",
                      "rfid_delete", "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz",
-                     "moods_list", "stories_list", "radios_list", "apps/moods", "apps/clock", "stories"):
+                     "moods_list", "stories_list", "radios_list", "apps/moods", "apps/clock", "stories", "volume",
+                     "volume_set", "lapinlibre/settings", "lapinlibre/settings_apply", "lapinlibre/clock", "lapinlibre/clock_set", "lapinlibre/update", "lapinlibre/update_start"):
             self.assertRegex(script, rf'"(cgi-bin/)?{path}[?"]')
         # A tag's rabbit actions offered by the page are exactly the ones the API allows.
         allowed = re.search(r'WEB_TAG_ENDPOINTS="([^"]*)"', LIBRARY.read_text(encoding="utf-8")).group(1).split()
@@ -764,6 +773,248 @@ class EndpointTest(WebApiCase):
         self.assertEqual(sorted(k for k in kinds if k != "url"), sorted(allowed))
         # The password never goes into the URL shown for an action.
         self.assertIn('shown.password = "<password>"', script)
+
+
+class VolumeTest(WebApiCase):
+    """volume and volume_set: the loudness on the codec, kept with the API's data."""
+
+    def kept(self):
+        path = self.sb / "usr/etc/conf/web/volume"
+        return path.read_text() if path.exists() else None
+
+    def test_unset_is_full_volume(self):
+        self.assertEqual(self.json("volume"), {"volume": "100", "kept": "0", "return": "0"})
+        self.assertNotIn("volume", self.box.actions_log())
+
+    def test_set_and_read_back(self):
+        self.assertEqual(self.json("volume_set", query="level=60", method="POST"), {"return": "0", "volume": "60"})
+        self.assertIn("volume 60\n", self.box.actions_log())
+        self.assertEqual(self.kept(), "60\n")
+        self.assertEqual(self.json("volume"), {"volume": "60", "kept": "1", "return": "0"})
+        self.assertEqual(self.json("volume_set", query="level=0")["volume"], "0")
+        self.assertEqual(self.json("volume")["volume"], "0")
+        self.assertEqual(self.json("volume_set", query="level=007")["volume"], "7")
+        self.assertEqual(self.kept(), "7\n")
+
+    def test_kept_only_when_it_changes(self):
+        self.json("volume_set", query="level=40")
+        path = self.sb / "usr/etc/conf/web/volume"
+        os.utime(path, (1000, 1000))
+        self.json("volume_set", query="level=40")
+        self.assertEqual(path.stat().st_mtime, 1000)
+        self.assertEqual(self.box.actions_log().count("volume 40"), 2)
+
+    def test_bad_levels(self):
+        for query in ("", "level=", "level=101", "level=-1", "level=abc", "level=5.5", "level=%zz", "level=1e2"):
+            with self.subTest(query):
+                self.assertError(self.json("volume_set", query=query), "level")
+        self.assertNotIn("volume", self.box.actions_log())
+        self.assertIsNone(self.kept())
+
+    def test_a_damaged_file_reads_as_unset(self):
+        for text in ("loud\n", "250\n", "\n", "-3\n"):
+            with self.subTest(text):
+                self.box.write("usr/etc/conf/web/volume", text)
+                self.assertEqual(self.json("volume"), {"volume": "100", "kept": "0", "return": "0"})
+
+    def test_the_tool_failing_keeps_nothing(self):
+        self.box.write("volume.fail", "")
+        self.assertError(self.json("volume_set", query="level=30"), "couldn't be set")
+        self.assertIsNone(self.kept())
+
+    def test_works_while_asleep(self):
+        self.json("sleep", method="POST")
+        self.assertEqual(self.json("volume_set", query="level=20"), {"return": "0", "volume": "20"})
+
+
+class SettingsTest(WebApiCase):
+    """lapinlibre/settings and lapinlibre/settings_apply: the settings the page shows, and new ones
+    kept for the next start after the key's own checks."""
+
+    def pending(self):
+        path = self.sb / "usr/etc/conf/web/pending.txt"
+        return path.read_text() if path.exists() else None
+
+    def test_settings_show_no_secret(self):
+        self.box.write("usr/etc/conf/hostname", "kitchen\n")
+        self.box.write("usr/etc/conf/network.conf", 'IP="192.168.1.30"\nNETMASK="255.255.255.0"\nGATEWAY="192.168.1.1"\nDNS="$(x)"\n')
+        self.box.write("usr/etc/conf/voice.conf", "[tts]\nen=http://192.168.1.10:8081/en\n[asr]\nserver0=192.168.1.10\nport=8443\n")
+        self.box.write("usr/etc/conf/account.conf", "[account]\nid=lapinlibre\npwd=SECRET-TOKEN\n")
+        self.box.write("usr/etc/conf/server_token", "")
+        self.box.write("usr/etc/conf/telnet", "yes\n")
+        reply = self.json("lapinlibre/settings")
+        self.assertStrings(reply)
+        self.assertEqual(reply, {
+            "hostname": "kitchen", "language": "en-GB", "wifi_ssid": "home net", "address_mode": "fixed",
+            "ip": "192.168.1.30", "netmask": "255.255.255.0", "gateway": "192.168.1.1", "dns": "",
+            "server": "192.168.1.10", "tts_server": "http://192.168.1.10:8081", "asr_server": "192.168.1.10:8443",
+            "web_password": "1", "server_token": "1", "telnet": "1", "pending": "0", "last_apply": "", "return": "0"})
+        self.assertNotIn("SECRET", json.dumps(reply))
+
+    def test_settings_defaults(self):
+        (self.sb / "usr/etc/conf/web_password.hash").unlink()
+        reply = self.json("lapinlibre/settings")
+        self.assertEqual((reply["hostname"], reply["address_mode"], reply["web_password"], reply["server_token"],
+                          reply["telnet"]), ("lapinlibre", "dhcp", "0", "0", "0"))
+
+    def test_apply_keeps_a_checked_file_and_restarts(self):
+        reply = self.json("lapinlibre/settings_apply", method="POST",
+                          body="language=fr-FR&hostname=salon&server=192.168.1.20&server_token=ABCDE-FGHJK-LMNPQ")
+        self.assertEqual(reply, {"return": "0", "restart": "1"})
+        self.assertEqual(self.pending(), "HOSTNAME=salon\nLANGUAGE=fr-FR\nSERVER=192.168.1.20\nSERVER_TOKEN=ABCDE-FGHJK-LMNPQ\n")
+        self.assertEqual((self.sb / "usr/etc/conf/web/pending.txt").stat().st_mode & 0o777, 0o600)
+        for _ in range(50):
+            if "reboot -d 10" in self.box.actions_log():
+                break
+            time.sleep(0.1)
+        self.assertIn("reboot -d 10", self.box.actions_log())
+        # Nothing else changed now: the rabbit applies it at the next start.
+        self.assertIn("lang=en-GB", (self.sb / "usr/etc/conf/karotz.conf").read_text())
+        self.assertNotIn("ABCDE", "\n".join(self.box.syslog_lines()))
+        self.assertEqual(self.json("lapinlibre/settings")["pending"], "1")
+
+    def test_apply_without_restart(self):
+        reply = self.json("lapinlibre/settings_apply", method="POST", body="telnet=no&web_password_off=1&restart=0")
+        self.assertEqual(reply["restart"], "0")
+        self.assertEqual(self.pending(), "WEB_PASSWORD_OFF=yes\nTELNET=no\n")
+        time.sleep(0.3)
+        self.assertNotIn("reboot", self.box.actions_log())
+
+    def test_bad_values_keep_nothing(self):
+        for body, word in (("", "no setting"), ("hostname=My_Rabbit", "HOSTNAME must be"),
+                           ("wifi_ssid=net", "WIFI_SSID is set but WIFI_PASSWORD is empty"),
+                           ("wifi_ssid=net&wifi_password=short", "8 to 63"),
+                           ("server_token=a%20b", "SERVER_TOKEN must be"), ("telnet=maybe", "telnet"),
+                           ("web_password_off=1&web_password=abcdefgh1", "can't both be set"),
+                           ("hostname=a%0aSERVER_TOKEN=x", "control characters"), ("ip=10.0.0", "IP must be")):
+            with self.subTest(body):
+                self.assertError(self.json("lapinlibre/settings_apply", method="POST", body=body + "&restart=0"), word)
+                self.assertIsNone(self.pending())
+                self.assertFalse((self.sb / "usr/etc/conf/web/pending.txt.new").exists())
+        self.assertNotIn("reboot", self.box.actions_log())
+
+    def test_hostile_values_stay_data(self):
+        marker = self.sb / "pwned"
+        for value in ("$(touch {m})", "`touch {m}`", "x;touch {m}"):
+            v = urllib.parse.quote(value.format(m=marker))
+            self.json("lapinlibre/settings_apply", method="POST", body=f"server={v}&restart=0")
+            self.json("lapinlibre/settings_apply", method="POST", body=f"wifi_ssid={v}&wifi_password=password1&restart=0")
+        self.assertFalse(marker.exists())
+
+    def test_last_outcome(self):
+        self.box.write("usr/etc/conf/web/pending.result", "network reverted\n")
+        self.assertEqual(self.json("lapinlibre/settings")["last_apply"], "network reverted")
+        self.json("lapinlibre/settings_apply", method="POST", body="language=de-DE&restart=0")
+        self.assertEqual(self.json("lapinlibre/settings")["last_apply"], "")
+
+
+class ClockTest(WebApiCase):
+    """lapinlibre/clock and lapinlibre/clock_set: the rabbit's own time zone and wake-up and sleep
+    times."""
+
+    ZONES = "Europe/Paris;CET-1CEST,M3.5.0,M10.5.0/3\nAmerica/New_York;EST5EDT,M3.2.0,M11.1.0\nEurope/Kyiv;EET-2EEST,M3.5.0/3,M10.5.0/4\n"
+
+    def setUp(self):
+        super().setUp()
+        self.box.write("etc/timezone.list", self.ZONES)
+        self.box.write("etc/TZ", "UTC0\n")
+
+    def clock_conf(self):
+        path = self.sb / "usr/etc/conf/web/clock.conf"
+        return path.read_text() if path.exists() else None
+
+    def test_nothing_kept(self):
+        reply = self.json("lapinlibre/clock")
+        self.assertEqual((reply["zone"], reply["tz"], reply["return"]), ("", "UTC0", "0"))
+        self.assertEqual(reply["days"], [{"day": d, "wake": "", "sleep": ""} for d in range(7)])
+        self.assertNotIn("zones", reply)
+        self.assertEqual(self.json("lapinlibre/clock", query="zones=1")["zones"], ["Europe/Paris", "America/New_York", "Europe/Kyiv"])
+
+    def test_zone_and_times_are_kept_and_applied(self):
+        reply = self.json("lapinlibre/clock_set", method="POST",
+                          body="zone=Europe/Kyiv&days=1&wake_1=07:00&sleep_1=22:30&wake_6=09:15&sleep_6=23:59")
+        self.assertEqual((reply["zone"], reply["return"]), ("Europe/Kyiv", "0"))
+        self.assertEqual(self.clock_conf(), "zone=Europe/Kyiv\nwake_1=07:00\nsleep_1=22:30\nwake_6=09:15\nsleep_6=23:59\n")
+        self.assertEqual((self.sb / "etc/TZ").read_text(), "EET-2EEST,M3.5.0/3,M10.5.0/4\n")
+        reply = self.json("lapinlibre/clock")
+        self.assertEqual((reply["zone"], reply["days"][1], reply["days"][0]),
+                         ("Europe/Kyiv", {"day": 1, "wake": "07:00", "sleep": "22:30"}, {"day": 0, "wake": "", "sleep": ""}))
+
+    def test_zone_alone_keeps_the_times(self):
+        self.json("lapinlibre/clock_set", method="POST", body="days=1&wake_2=06:00&sleep_2=21:00")
+        self.json("lapinlibre/clock_set", method="POST", body="zone=Europe/Paris")
+        self.assertEqual(self.clock_conf(), "zone=Europe/Paris\nwake_2=06:00\nsleep_2=21:00\n")
+        self.json("lapinlibre/clock_set", method="POST", body="days=1")
+        self.assertEqual(self.clock_conf(), "zone=Europe/Paris\n")
+
+    def test_bad_values_change_nothing(self):
+        self.json("lapinlibre/clock_set", method="POST", body="zone=Europe/Paris&days=1&wake_1=07:00&sleep_1=22:00")
+        before, tz = self.clock_conf(), (self.sb / "etc/TZ").read_text()
+        for body, word in (("zone=Mars/Olympus", "unknown"), ("zone=../../x", "zone"), ("zone=Europe/Paris%0A", "zone"),
+                           ("days=1&wake_1=7:00&sleep_1=22:00", "HH:MM"), ("days=1&wake_1=24:00&sleep_1=22:00", "HH:MM"),
+                           ("days=1&wake_1=07:00", "both"), ("days=1&wake_3=08:00&sleep_3=08:00", "same")):
+            self.assertError(self.json("lapinlibre/clock_set", method="POST", body=body), word)
+        self.assertEqual((self.clock_conf(), (self.sb / "etc/TZ").read_text()), (before, tz))
+
+    def test_damaged_file_is_read_safely(self):
+        self.box.write("usr/etc/conf/web/clock.conf", 'zone=$(reboot)\nwake_1=7am\nsleep_1=22:00\nwake_9=01:00\n')
+        reply = self.json("lapinlibre/clock")
+        self.assertEqual((reply["zone"], reply["days"][1]), ("", {"day": 1, "wake": "", "sleep": "22:00"}))
+
+
+class UpdateTest(WebApiCase):
+    """lapinlibre/update and lapinlibre/update_start: the build the app server offers, and the
+    request that update_tick.sh carries out."""
+
+    LIST = "build_id 0123456789abcdef\nversion v0.3.0\nsize 41943040\nfile 00 10 build_id\n"
+
+    def setUp(self):
+        super().setUp()
+        self.box.write("usr/etc/conf/karotz.conf", "[karotz]\nip_server=192.168.1.10\nurl_app=http://192.168.1.10:8080\n")
+        self.box.write("usr/etc/conf/lapinlibre_build_id", "57a75d60523288de\n")
+        self.box.write("curl.body", self.LIST)
+
+    def test_offered_build(self):
+        self.box.mount_stick()
+        self.box.write("df-usb.txt", "/dev/uba1 7800000 100000 7700000 2% /mnt/usbkey\n")
+        reply = self.json("lapinlibre/update")
+        self.assertEqual({k: reply[k] for k in ("installed_id", "server", "offered_id", "offered_version", "offered_size",
+                                                 "available", "usb", "usb_free_kb", "state")},
+                         {"installed_id": "57a75d60523288de", "server": "http://192.168.1.10:8080", "offered_id": "0123456789abcdef",
+                          "offered_version": "v0.3.0", "offered_size": "41943040", "available": "1", "usb": "1",
+                          "usb_free_kb": "7700000", "state": ""})
+        self.assertIn("http://192.168.1.10:8080/updates/latest.txt", self.box.actions_log())
+
+    def test_same_build_or_no_server(self):
+        self.box.write("curl.body", self.LIST.replace("0123456789abcdef", "57a75d60523288de"))
+        self.assertEqual(self.json("lapinlibre/update")["available"], "0")
+        self.box.write("curl.fail", "7 Failed to connect")
+        reply = self.json("lapinlibre/update")
+        self.assertEqual((reply["offered_id"], reply["available"], reply["usb"]), ("", "0", "0"))
+
+    def test_hostile_list_is_ignored(self):
+        self.box.write("curl.body", 'build_id $(reboot)\nversion "x<y>"\nsize 1e9\n')
+        reply = self.json("lapinlibre/update")
+        self.assertEqual((reply["offered_id"], reply["offered_version"], reply["offered_size"]), ("", "", ""))
+
+    def test_start_writes_the_request(self):
+        self.box.mount_stick()
+        reply = self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef")
+        self.assertEqual(reply, {"return": "0", "build_id": "0123456789abcdef"})
+        self.assertEqual((self.sb / "usr/etc/conf/web/update.request").read_text(),
+                         "url=http://192.168.1.10:8080\nbuild_id=0123456789abcdef\n")
+        self.assertEqual(self.json("lapinlibre/update")["state"], "waiting")
+        self.assertError(self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef"), "already")
+
+    def test_start_refusals(self):
+        self.assertError(self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef"), "USB key")
+        self.box.mount_stick()
+        for body, word in (("build_id=xyz", "16 hexadecimal"), ("", "16 hexadecimal"),
+                           ("build_id=57a75d60523288de", "already installed")):
+            self.assertError(self.json("lapinlibre/update_start", method="POST", body=body), word)
+        self.box.write("usr/etc/conf/web/update.state", "downloading 3/9\n")
+        self.assertError(self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef"), "under way")
+        self.assertFalse((self.sb / "usr/etc/conf/web/update.request").exists())
 
 
 class CostTest(WebApiCase):

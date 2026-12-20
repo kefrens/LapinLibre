@@ -200,7 +200,9 @@ def core_generated(changes):
     out = {("rootfs", "karotz/etc/inetd.conf"): inetd.encode(),
            ("rootfs", "lib/firmware/rt73.bin"): firmware.read_bytes(),
            ("rootfs", "lib/firmware/LICENCE.ralink-firmware.txt"): licence.read_bytes(),
-           ("usr", "etc/timezone.list"): timezone_list(changes)}
+           ("usr", "etc/timezone.list"): timezone_list(changes),
+           # The key's settings script, which the rabbit also runs for its web page's settings.
+           ("rootfs", "karotz/scripts/applysettings.sh"): (IMAGE / "usbkey" / "applysettings.sh").read_bytes()}
     for path, data in ca_certificates(changes).items():
         out[("usr", path)] = data
     for name, notes in SOUNDS.items():

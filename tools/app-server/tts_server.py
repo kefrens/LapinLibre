@@ -295,9 +295,15 @@ class Speech:
 
 class Handler(BaseHTTPRequestHandler):
     speech: Speech
+    allow = None                # None, or allow(address, headers, query): may this client have speech?
 
     def do_POST(self):
-        lang = self.path.strip("/").split("?")[0] or "en"
+        path, _, query = self.path.partition("?")
+        if self.allow is not None and not type(self).allow(self.client_address[0], self.headers, query):
+            log(f"{self.client_address[0]}: refused (not the rabbit, and no token)")
+            self.send_error(401)
+            return
+        lang = path.strip("/") or "en"
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
         text = plain_text(body)
         started = time.time()
@@ -342,14 +348,16 @@ def is_mp3(data):
     return len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0
 
 
-def speech_server(listen, port, engine="auto", models=KOKORO_MODELS):
+def speech_server(listen, port, engine="auto", models=KOKORO_MODELS, allow=None):
     """The HTTP server, ready to serve_forever(); RuntimeError when there is
-    no MP3 encoder (lameenc or ffmpeg) or no speech engine."""
+    no MP3 encoder (lameenc or ffmpeg) or no speech engine. allow(address, headers, query), when
+    given, says which clients get speech (app_server.py's token); the others get 401."""
     if lameenc is None and not shutil.which("ffmpeg"):
         raise RuntimeError("no MP3 encoder (the lameenc package or ffmpeg)")
     synth, engines = pick_engine(engine, models)
     log(f"speech engines: {engines}")
     Handler.speech = Speech(synth)
+    Handler.allow = staticmethod(allow) if allow else None
     threading.Thread(target=warm_up, args=(synth,), daemon=True).start()
     return ThreadingHTTPServer((listen, port), Handler)
 

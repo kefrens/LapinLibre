@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# lapinlibre/update (read-only): the installed build, the build the app server offers
+# (<url_app>/updates/latest.txt, app_server.py --updates), the USB key, and where an update stands
+# (update_tick.sh writes /usr/etc/conf/web/update.state). update_start asks for the offered build.
+. /usr/share/lapinlibre/web.sh
+web_begin read
+read_build
+ini_get /usr/etc/conf/karotz.conf karotz url_app
+server=$IV
+case $server in http://*) ;; *) server="" ;; esac
+case $server in *[!A-Za-z0-9.:/_-]*) server="" ;; esac
+
+offered_id="" offered_version="" offered_size=""
+if [ -n "$server" ]; then
+    mkdir -p "$WEB_RUN" 2> /dev/null
+    _f=$WEB_RUN/update-list.$$
+    _t=""
+    curl -fsS -m 5 -o "$_f" "$server/updates/latest.txt" < /dev/null > /dev/null 2>&1 && _t=$(head -n 3 "$_f")
+    rm -f "$_f"
+    while read -r _k _v; do
+        case $_k in
+        build_id) case $_v in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) offered_id=$_v ;; esac ;;
+        version) case $_v in *[!A-Za-z0-9._+-]*) ;; *) offered_version=$_v ;; esac ;;
+        size) case $_v in '' | *[!0-9]*) ;; *) offered_size=$_v ;; esac ;;
+        esac
+    done <<END
+$_t
+END
+fi
+available=0
+[ -n "$offered_id" ] && [ "$offered_id" != "$BUILD_ID" ] && available=1
+
+usb=0 usb_free=""
+if usb_mounted; then
+    usb=1
+    usb_free=$(df -k /mnt/usbkey 2> /dev/null | awk 'NR == 2 { print $4 }')
+    case $usb_free in '' | *[!0-9]*) usb_free="" ;; esac
+fi
+first_line "$WEB_DATA/update.state"
+state=$FL
+[ -e "$WEB_DATA/update.request" ] && state=${state:-waiting}
+
+jo_begin
+jo_str installed_id "$BUILD_ID"
+jo_str installed_version "$BUILD"
+jo_str server "$server"
+jo_str offered_id "$offered_id"
+jo_str offered_version "$offered_version"
+jo_str offered_size "$offered_size"
+jo_str available "$available"
+jo_str usb "$usb"
+jo_str usb_free_kb "$usb_free"
+jo_str state "$state"
+jo_str return 0
+web_ok
+reply_json "{$JO}"
