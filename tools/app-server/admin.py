@@ -27,6 +27,7 @@ import urllib.parse
 from pathlib import Path
 
 import assistant
+import mqtt_bridge
 
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "admin"
@@ -54,7 +55,7 @@ def check_settings(new):
     checked; raises Refused(400, why). Keys it doesn't know are refused, so a typo is not saved."""
     if not isinstance(new, dict):
         raise Refused(400, "the settings must be a JSON object")
-    unknown = set(new) - {"lang", "timezone", "playsounds", "apps", "schedules", "assistant"}
+    unknown = set(new) - {"lang", "timezone", "playsounds", "apps", "schedules", "assistant", "mqtt"}
     if unknown:
         raise Refused(400, f"the console doesn't change {', '.join(sorted(unknown))}")
     if new.get("lang") != "" and "lang" in new and not (isinstance(new["lang"], str) and LANG_RE.fullmatch(new["lang"])):
@@ -63,11 +64,13 @@ def check_settings(new):
         raise Refused(400, "timezone must be a zone name such as Europe/Paris")
     if "playsounds" in new and not isinstance(new["playsounds"], bool):
         raise Refused(400, "playsounds must be true or false")
-    if "assistant" in new:
-        try:
+    try:
+        if "assistant" in new:
             assistant.check(new["assistant"])
-        except ValueError as e:
-            raise Refused(400, str(e))
+        if "mqtt" in new:
+            mqtt_bridge.check(new["mqtt"])
+    except ValueError as e:
+        raise Refused(400, str(e))
     tags = {}
     for key, app in (new.get("apps") or {}).items():
         if not KEY_RE.fullmatch(key) or not isinstance(app, dict):
@@ -289,6 +292,7 @@ class Admin:
                          "wakeup": s.get("wakeup", [])},
             "assistant": self.assistant_view(),
             "update": self.update_view(),
+            "mqtt": self.mqtt_view(),
             "settings_file": str(self.apps.settings_path or ""),
             "token": self.access.token() or "",
             "asr_last": bool(self.uploads and (self.uploads / "asr-last.wav").is_file()),
@@ -319,13 +323,15 @@ class Admin:
                 current.pop(key, None)      # empty: the rabbit keeps its own (its page's Clock)
             elif key in new:
                 current[key] = new[key]
-        if "assistant" in new:
-            section = current.get("assistant") if isinstance(current.get("assistant"), dict) else {}
-            for key, value in new["assistant"].items():
-                if key == "api_key" and value == "":
-                    continue                # empty: the key kept as it is
+        for name, secrets in (("assistant", ("api_key",)), ("mqtt", mqtt_bridge.SECRETS)):
+            if name not in new:
+                continue
+            section = current.get(name) if isinstance(current.get(name), dict) else {}
+            for key, value in new[name].items():
+                if key in secrets and value == "":
+                    continue                # empty: the secret kept as it is
                 section[key] = value
-            current["assistant"] = section
+            current[name] = section
         for key, app in (new.get("apps") or {}).items():
             entry = current.setdefault("apps", {}).setdefault(key, {})
             entry["instances"] = [{k: (v.upper() if k == "rfid" else v) for k, v in inst.items() if v not in (None, "", {})}
@@ -336,6 +342,8 @@ class Admin:
         config_changed = any(before.get(k) != current.get(k) for k in ("apps", "lang", "playsounds"))
         schedule_changed = any(before.get(k) != current.get(k) for k in ("schedules", "timezone"))
         self.apps.reload()
+        if before.get("mqtt") != current.get("mqtt"):
+            self.restart_mqtt()
         pushed = []
         if self.platform.logged_in:
             try:
@@ -397,6 +405,26 @@ class Admin:
                     p.command("release", [])
                 except (ValueError, RuntimeError, ConnectionError, OSError):
                     pass
+
+    def restart_mqtt(self):
+        """The MQTT bridge again with the new settings (none without a broker)."""
+        old = getattr(self.platform, "mqtt", None)
+        if old is not None:
+            try:
+                old.stop()
+            except OSError:
+                pass
+            self.platform.mqtt = None
+        self.platform.mqtt = mqtt_bridge.start(self.platform, self.apps, self.log)
+
+    def mqtt_view(self):
+        m = mqtt_bridge.settings_of(self.apps.settings)
+        for key in mqtt_bridge.SECRETS:
+            m[key + "_set"] = bool(m.pop(key))
+        bridge = getattr(self.platform, "mqtt", None)
+        m["installed"] = mqtt_bridge.available()
+        m["connected"] = bool(bridge and bridge.connected)
+        return m
 
     def update_view(self):
         """The build offered to the rabbit: its id, version and size, or None."""

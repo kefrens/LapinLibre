@@ -124,6 +124,7 @@ What you can do there:
 - **Schedules**: weekly or periodic starts, the language, the time zone and the rabbit's sounds. The wake-up and sleep times are shown only.
 - **Voice**: makes the rabbit say a text (it takes interactive mode for the speech, then gives it back), and plays back the last recognition (with `--asr-port`).
 - **Assistant**: the language model and its manner (the `assistant` section), and a test question answered without the rabbit.
+- **Home automation**: the MQTT broker and Home Assistant (the `mqtt` section), and whether the server is connected.
 - **Security**: shows the token, makes a new one, the build offered to the rabbit (`--updates`), and downloads the settings file.
 
 **Save** writes the settings file and sends the rabbit what changed: `config` when the applications or the language changed, `scheduleConfig` only when the schedules or the time zone changed (see [Schedules and time zones](#schedules-and-time-zones)). The previous file is kept as `settings.json.bak`. The console keeps the keys it doesn't show (`secret`, `contacts`, `messages`, `social`, ...) as they are.
@@ -237,6 +238,7 @@ The settings file is a JSON object. `settings.example.json` is an example. All k
 | `contacts` | list | The contact list that the server sends after the login. `karotz.contact.get` returns it. |
 | `messages` | list | The messages in the message store at the start. |
 | `social` | object | The social keys in `config`, for `social.init`. |
+| `mqtt` | object | The MQTT broker and Home Assistant: see [MQTT and Home Assistant](#mqtt-and-home-assistant). |
 | `assistant` | object | The assistant's model and manner: see [The assistant's settings](#the-assistants-settings). |
 | `token` | string | The token, 8 to 64 letters, digits, `.`, `_`, `~` or `-`. With it, the server refuses a controller whose password (`SERVER_TOKEN=` on the rabbit) is not the token, and refuses clients other than that rabbit that give no token. See [Security](#security). |
 
@@ -282,6 +284,32 @@ The `assistant` section says which language model answers and how. The console's
 | `tools` | none | What the assistant may do: `music`, `ears_led`, `timer`, `weather`, `home`. Kept for the assistant application; the console's test doesn't call tools. |
 
 A reasoning model's `<think>...</think>` part is removed from the answer, so only the answer is spoken.
+
+### MQTT and Home Assistant
+
+With `mqtt.host` in the settings and the `paho-mqtt` package (`uv run --with paho-mqtt python app_server.py ...`, or `pip install paho-mqtt`), the server connects to the broker and announces the rabbit to Home Assistant by MQTT discovery. The console's **Home automation** screen edits the section and connects again when you save.
+
+| Key | Default | What it does |
+|---|---|---|
+| `host`, `port` | none, `1883` | The broker. Without `host`, no MQTT. |
+| `username`, `password` | none | The broker's login. The console never shows the password; an empty field keeps it. |
+| `prefix` | `lapinlibre` | The rabbit's topics. |
+| `discovery` | `homeassistant` | Home Assistant's discovery prefix; empty for no discovery. |
+| `name` | `Rabbit` | The device's name in Home Assistant. |
+| `rabbit_url`, `rabbit_password` | none | The rabbit's web page (`http://<address>`) and its web password, for the volume and sleep. |
+
+| Entity | Topics | How |
+|---|---|---|
+| Nose (light, RGB) | `<prefix>/nose/set`, `/nose/state` (JSON schema) | The platform's `led`, in interactive mode. |
+| Volume (number 0-100) | `<prefix>/volume/set`, `/volume/state` | The rabbit's `volume_set`. |
+| Left and right ear (numbers 0-16) | `<prefix>/ears/left/set`, `/ears/right/set` and their `/state` | The platform's `ears`, in interactive mode. |
+| Say (text) | `<prefix>/speak/set` | The platform's `tts`, in interactive mode. |
+| Asleep (switch) | `<prefix>/sleep/set`, `/sleep/state` | The rabbit's `sleep` and `wakeup`. |
+| Head button (event) | `<prefix>/button` | `click`, `double`, `triple`, `multiple`, `long`, from the controller's `buttonCallback`. |
+| Tag (event) | `<prefix>/tag` | `{"event_type": "tag", "tag": "<UID>"}`, for a tag that starts no instance. |
+| Online (binary sensor) | `<prefix>/status` | `online` while the rabbit is logged in, else `offline` (also the broker's last will). Every other entity is available only while it is `online`. |
+
+The commands that go through the platform take interactive mode for the command and give it back, so they stop an application that runs.
 
 ### Schedules and time zones
 
@@ -423,7 +451,7 @@ All endpoints are on the HTTP port (`--http-port`, default 8080).
 | `GET /admin` | The console (`admin/index.html`, `app.js`, `style.css`). |
 | `GET /admin/api/state` | The console's view: the rabbit (`connected`, `logged_in`, `address`, `interactive`), the applications and their instances, `lang`, `timezone`, `playsounds`, `schedules`, `wakeup`, the settings file, the token, whether a recognition is kept, the last 50 messages. Never an application's `secret`. |
 | `GET /admin/api/events?since=N` | The messages after the first N (`count`, `events`), and the tags of their `rfidCallback` (`tags`). |
-| `POST /admin/api/settings` | JSON with any of `lang`, `timezone`, `playsounds`, `schedules` (an empty `lang` or `timezone` removes it), `assistant`, and `apps` with only `instances`. Checked (names, tags of 16 hexadecimal digits used once, schedules), merged into the file, written atomically after a `.bak` copy, then read again and sent (`pushed`: `config`, `schedules`). Other keys are refused (400). A file that isn't valid JSON is not overwritten (409). |
+| `POST /admin/api/settings` | JSON with any of `lang`, `timezone`, `playsounds`, `schedules` (an empty `lang` or `timezone` removes it), `assistant`, `mqtt` (connected again after the save), and `apps` with only `instances`. Checked (names, tags of 16 hexadecimal digits used once, schedules), merged into the file, written atomically after a `.bak` copy, then read again and sent (`pushed`: `config`, `schedules`). Other keys are refused (400). A file that isn't valid JSON is not overwritten (409). |
 | `POST /admin/api/command` | `{"cmd": "run", "args": [app, instance]}`, `info` or `reload`. No other command. |
 | `POST /admin/api/speak` | `{"text": ..., "lang": "fr-FR"}` (lang optional): says the text on the rabbit. |
 | `POST /admin/api/assistant/try` | `{"text": ...}`: the model's answer (`text`, `model`, `seconds`), or 502 with the model server's problem. |
@@ -577,6 +605,8 @@ The token protects against other people on your network, not against someone who
 `tests/app_server/test_admin.py` tests the console without protoc, with a stand-in for the platform: the page, the state (without secrets), the tags in the messages, saving (merge, `.bak`, atomic write, what is sent, the refusals, a broken file left alone), the JSON and origin checks, the commands, speaking, the last recognition, a new token, the access rule, and that `reload` keeps the messages.
 
 `tests/app_server/test_admin.py` also tests `--updates`: the list (JSON and text), the files, what is never offered, the token, and no build.
+
+`tests/app_server/test_mqtt.py` tests the MQTT bridge with a stand-in client and platform: the discovery messages, online and offline, the button and tag events, the commands (interactive mode, the web API), the refusals, and the console's screen (passwords never shown, kept when empty).
 
 `tests/app_server/test_assistant.py` tests the assistant's settings check and the bridge against a fake OpenAI-compatible server (the request, the system prompt, the key, errors), and the console's assistant screen (the key never shown, kept when empty, the test question).
 

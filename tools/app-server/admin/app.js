@@ -378,6 +378,47 @@ async function tryAssistant(event) {
   }
 }
 
+// ---- home automation ----
+
+const MQTT_FIELDS = { host: "mq-host", port: "mq-port", username: "mq-username", prefix: "mq-prefix",
+  discovery: "mq-discovery", name: "mq-name", rabbit_url: "mq-rabbit-url" };
+
+function renderMqtt() {
+  const m = state.mqtt;
+  for (const [k, id] of Object.entries(MQTT_FIELDS)) $(id).value = m[k] === undefined ? "" : String(m[k]);
+  for (const [k, id] of [["password", "mq-password"], ["rabbit_password", "mq-rabbit-password"]]) {
+    $(id).value = "";
+    $(id).placeholder = m[k + "_set"] ? "set: type a new one to change it" : "none";
+  }
+  const status = !m.installed ? "paho-mqtt isn't installed (pip install paho-mqtt)"
+    : !m.host ? "Off: no broker" : m.connected ? `Connected to ${m.host}` : `Not connected to ${m.host}`;
+  $("mq-status").textContent = status;
+  $("mq-status").className = "big " + (m.connected ? "ok" : m.host ? "bad" : "");
+  $("mq-save").disabled = true;
+}
+
+function markMqtt() {
+  $("mq-save").disabled = !state.settings_file;
+  say("mq-result", state.settings_file ? "Not saved yet." : "No settings file: changes can't be saved.");
+}
+
+async function saveMqtt() {
+  $("mq-save").disabled = true;
+  const body = {};
+  for (const [k, id] of Object.entries(MQTT_FIELDS)) body[k] = $(id).value.trim();
+  body.port = parseInt(body.port, 10) || 1883;
+  body.password = $("mq-password").value;
+  body.rabbit_password = $("mq-rabbit-password").value;
+  try {
+    await api("settings", { mqtt: body });
+    say("mq-result", "Saved.");
+    setTimeout(() => refresh().then(renderMqtt), 1500);
+  } catch (e) {
+    say("mq-result", e.message, true);
+    $("mq-save").disabled = false;
+  }
+}
+
 // ---- security ----
 
 function renderSecurity() {
@@ -441,6 +482,7 @@ async function start() {
   renderPlans();
   renderSecurity();
   renderAssistant();
+  renderMqtt();
   renderVoice();
   show((location.hash || "#dash").slice(1).replace(/[^a-z]/g, "") || "dash");
   setInterval(poll, 2000);
@@ -476,6 +518,8 @@ document.addEventListener("DOMContentLoaded", () => {
     $(id).addEventListener("change", markAssistant);
   }
   $("as-save").addEventListener("click", saveAssistant);
+  for (const id of [...Object.values(MQTT_FIELDS), "mq-password", "mq-rabbit-password"]) $(id).addEventListener("input", markMqtt);
+  $("mq-save").addEventListener("click", saveMqtt);
   $("as-try").addEventListener("submit", tryAssistant);
   $("sec-copy").addEventListener("click", () => navigator.clipboard.writeText(state.token).then(() => say("sec-result", "Copied.")));
   $("sec-download").addEventListener("click", download);

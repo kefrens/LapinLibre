@@ -24,3 +24,5 @@ uv run python app_server.py --apps example-apps --settings settings.example.json
 ```
 
 Without a `token` in its settings, the server has no authentication. Run it on your own machine, on a trusted network.
+
+For MQTT and Home Assistant, add `--with paho-mqtt` to `uv run` (or `pip install paho-mqtt`) and fill in the console's Home automation screen.

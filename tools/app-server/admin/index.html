@@ -17,6 +17,7 @@
     <button type="button" data-view="plans">Schedules</button>
     <button type="button" data-view="voice">Voice</button>
     <button type="button" data-view="assistant">Assistant</button>
+    <button type="button" data-view="home">Home automation</button>
     <button type="button" data-view="security">Security</button>
     <p class="foot" id="foot"></p>
   </nav>
@@ -160,6 +161,33 @@
         </form>
         <p id="as-answer" class="big-answer"></p>
         <p class="muted" id="as-meta"></p>
+      </div>
+    </section>
+
+    <section data-panel="home" hidden>
+      <h1>MQTT and Home Assistant</h1>
+      <div class="card">
+        <p id="mq-status" class="big">…</p>
+        <p class="muted">The server announces the rabbit to Home Assistant (MQTT discovery): nose, volume, ears, speech, sleep, head button, tags and online. Needs the <code>paho-mqtt</code> package.</p>
+        <h3>Broker</h3>
+        <div class="fields">
+          <label>Address <input id="mq-host" placeholder="192.168.1.5" maxlength="253" spellcheck="false"></label>
+          <label>Port <input id="mq-port" type="number" min="1" max="65535" value="1883"></label>
+          <label>User <input id="mq-username" maxlength="128" autocomplete="off"></label>
+          <label>Password <input id="mq-password" type="password" maxlength="128" autocomplete="off"></label>
+          <label>Topic prefix <input id="mq-prefix" maxlength="64" spellcheck="false"></label>
+          <label>Discovery prefix <input id="mq-discovery" maxlength="64" spellcheck="false" placeholder="empty: no discovery"></label>
+          <label>Device name <input id="mq-name" maxlength="64"></label>
+        </div>
+        <h3>The rabbit, for the volume and sleep</h3>
+        <div class="fields">
+          <label>Its address <input id="mq-rabbit-url" placeholder="http://192.168.1.42" maxlength="200" spellcheck="false"></label>
+          <label>Its web password <input id="mq-rabbit-password" type="password" maxlength="64" autocomplete="off"></label>
+        </div>
+        <div class="row end">
+          <span class="result" id="mq-result" role="status"></span>
+          <button type="button" class="primary" id="mq-save" disabled>Save and connect</button>
+        </div>
       </div>
     </section>
 

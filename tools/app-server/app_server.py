@@ -589,6 +589,7 @@ class HttpHandler(BaseHTTPRequestHandler):
 
 class Platform:
     asr_answer = None           # asr_server.set_answer, with --asr-port
+    mqtt = None                 # mqtt_bridge.Bridge, with "mqtt" in the settings
 
     def __init__(self, codec, apps, hold=False, access=None):
         self.codec, self.apps = codec, apps
@@ -704,6 +705,8 @@ class Platform:
             with self.lock:
                 if self.sock is sock:
                     self.sock, self.logged_in, self.interactive_id = None, False, None
+            if self.mqtt is not None:
+                self.mqtt.tick()
 
     def log_in(self):
         self.challenge = secrets.token_hex(16)
@@ -740,6 +743,8 @@ class Platform:
             self.lock.notify_all()
         if self.rest is not None:
             self.rest.forward(text)
+        if self.mqtt is not None:
+            self.mqtt.on_event(one_line)
         if "karotzMessageQuery" in top and msg_id:
             self.answer_message_query(text, msg_id.group(1))
         if "authenticationResponse" in top and not self.logged_in:
@@ -762,6 +767,8 @@ class Platform:
                 self.access.rabbits = {self.peer}
             self.logged_in = True
             self.push_configuration()
+            if self.mqtt is not None:
+                self.mqtt.tick()
         if "interactiveMode" in top and "action: STOP" in text:
             self.interactive_id = None
 
@@ -1003,6 +1010,8 @@ def main():
         + ("; token required" if token else "; no token: the servers are open to the network"))
 
     sys.path.insert(0, str(HERE))
+    import mqtt_bridge
+    platform.mqtt = mqtt_bridge.start(platform, apps, log)
     import rest_api
     platform.rest = HttpHandler.rest = rest_api.RestApi(platform, apps, log)
     HttpHandler.apps = apps
