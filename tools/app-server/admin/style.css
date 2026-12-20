@@ -147,6 +147,9 @@ label.check input { width: auto; margin: 0; }
 .token { font-size: 17px; padding: 4px 8px; background: var(--soft); border-radius: 6px; }
 code { font-family: ui-monospace, Menlo, Consolas, monospace; }
 
+#as-try input { width: auto; flex: 1; }
+.big-answer { font-size: 17px; margin: 12px 0 4px; white-space: pre-wrap; }
+
 .changed { border-color: var(--accent) !important; }
 
 @media (max-width: 760px) {

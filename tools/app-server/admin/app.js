@@ -321,6 +321,63 @@ async function renderVoice() {
   $("voice-audio").src = audioUrl;
 }
 
+// ---- assistant ----
+
+const TOOL_NAMES = { music: "Music and radio", ears_led: "Ears and nose", timer: "Timer", weather: "Weather", home: "Home Assistant" };
+
+function renderAssistant() {
+  const a = state.assistant;
+  $("as-url").value = a.url;
+  $("as-model").value = a.model;
+  $("as-key").value = "";
+  $("as-key").placeholder = a.api_key_set ? "set: type a new one to change it" : "none";
+  $("as-instructions").value = a.instructions;
+  $("as-length").value = a.length;
+  $("as-relisten").value = String(a.relisten);
+  if (!$("as-relisten").value) $("as-relisten").append(el("option", { value: String(a.relisten), text: `${a.relisten} seconds`, selected: true }));
+  $("as-tools").replaceChildren(...a.all_tools.map((t) => el("label", { class: "check" },
+    el("input", { type: "checkbox", value: t, checked: a.tools.includes(t) }), TOOL_NAMES[t] || t)));
+  $("as-save").disabled = true;
+}
+
+function markAssistant() {
+  $("as-save").disabled = !state.settings_file;
+  say("as-result", state.settings_file ? "Not saved yet." : "No settings file: changes can't be saved.");
+}
+
+async function saveAssistant() {
+  $("as-save").disabled = true;
+  const body = {
+    url: $("as-url").value.trim(), model: $("as-model").value.trim(), instructions: $("as-instructions").value,
+    length: $("as-length").value, relisten: parseInt($("as-relisten").value, 10) || 0,
+    tools: [...$("as-tools").querySelectorAll("input:checked")].map((i) => i.value),
+  };
+  if ($("as-key").value) body.api_key = $("as-key").value;
+  try {
+    await api("settings", { assistant: body });
+    say("as-result", "Saved.");
+    await refresh();
+    renderAssistant();
+  } catch (e) {
+    say("as-result", e.message, true);
+    $("as-save").disabled = false;
+  }
+}
+
+async function tryAssistant(event) {
+  event.preventDefault();
+  $("as-answer").textContent = "…";
+  $("as-meta").textContent = "";
+  try {
+    const r = await api("assistant/try", { text: $("as-question").value });
+    $("as-answer").textContent = r.text || "(no text)";
+    $("as-meta").textContent = `${r.model} · ${r.seconds} s`;
+  } catch (e) {
+    $("as-answer").textContent = "";
+    $("as-meta").textContent = e.message;
+  }
+}
+
 // ---- security ----
 
 function renderSecurity() {
@@ -381,6 +438,7 @@ async function start() {
   renderApps();
   renderPlans();
   renderSecurity();
+  renderAssistant();
   renderVoice();
   show((location.hash || "#dash").slice(1).replace(/[^a-z]/g, "") || "dash");
   setInterval(poll, 2000);
@@ -411,6 +469,12 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const id of ["plans-lang", "plans-zone", "plans-sounds"]) $(id).addEventListener("input", markPlans);
   $("voice-form").addEventListener("submit", speak);
   $("sec-new").addEventListener("click", newToken);
+  for (const id of ["as-url", "as-model", "as-key", "as-instructions", "as-length", "as-relisten", "as-tools"]) {
+    $(id).addEventListener("input", markAssistant);
+    $(id).addEventListener("change", markAssistant);
+  }
+  $("as-save").addEventListener("click", saveAssistant);
+  $("as-try").addEventListener("submit", tryAssistant);
   $("sec-copy").addEventListener("click", () => navigator.clipboard.writeText(state.token).then(() => say("sec-result", "Copied.")));
   $("sec-download").addEventListener("click", download);
   start();

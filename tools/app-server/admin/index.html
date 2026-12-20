@@ -16,6 +16,7 @@
     <button type="button" data-view="apps">Apps and tags</button>
     <button type="button" data-view="plans">Schedules</button>
     <button type="button" data-view="voice">Voice</button>
+    <button type="button" data-view="assistant">Assistant</button>
     <button type="button" data-view="security">Security</button>
     <p class="foot" id="foot"></p>
   </nav>
@@ -112,6 +113,53 @@
         <h2>Last thing the rabbit heard</h2>
         <p class="muted" id="voice-none">No recognition kept yet (start the server with <code>--asr-port</code>, then long-press the rabbit's head).</p>
         <audio id="voice-audio" controls hidden></audio>
+      </div>
+    </section>
+
+    <section data-panel="assistant" hidden>
+      <h1>Assistant</h1>
+      <div class="card">
+        <h2>Model</h2>
+        <p class="muted">Any server with an OpenAI-compatible API on your network: Ollama (<code>http://127.0.0.1:11434/v1</code>), llama.cpp, LM Studio, vLLM.</p>
+        <div class="fields">
+          <label>API address <input id="as-url" placeholder="http://127.0.0.1:11434/v1" maxlength="200" spellcheck="false"></label>
+          <label>Model <input id="as-model" placeholder="qwen3:8b" maxlength="128" spellcheck="false"></label>
+          <label>API key <input id="as-key" type="password" autocomplete="off" placeholder="none"></label>
+        </div>
+        <h3>How it answers</h3>
+        <label>Personality <textarea id="as-instructions" rows="3" maxlength="4000"></textarea></label>
+        <div class="fields">
+          <label>Answers
+            <select id="as-length">
+              <option value="short">Short (2 sentences)</option>
+              <option value="medium">Medium (4 sentences)</option>
+              <option value="long">No limit</option>
+            </select>
+          </label>
+          <label>Listen again after an answer
+            <select id="as-relisten">
+              <option value="0">No</option>
+              <option value="4">4 seconds</option>
+              <option value="6">6 seconds</option>
+              <option value="10">10 seconds</option>
+            </select>
+          </label>
+        </div>
+        <h3>What it may do</h3>
+        <div id="as-tools" class="row"></div>
+        <div class="row end">
+          <span class="result" id="as-result" role="status"></span>
+          <button type="button" class="primary" id="as-save" disabled>Save</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Try it without the rabbit</h2>
+        <form id="as-try" class="row">
+          <input id="as-question" class="grow" placeholder="Put on some calm music" maxlength="1000" required>
+          <button type="submit">Ask</button>
+        </form>
+        <p id="as-answer" class="big-answer"></p>
+        <p class="muted" id="as-meta"></p>
       </div>
     </section>
 

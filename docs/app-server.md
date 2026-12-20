@@ -123,6 +123,7 @@ What you can do there:
 - **Apps and tags**: the instances of each application, with their tag, the words that start them and their parameters. **Learn** fills the tag field with the next unknown tag put on the rabbit's nose (30 s). **Start** runs an instance. **Read the folder again** is `appctl.py reload`.
 - **Schedules**: weekly or periodic starts, the language, the time zone and the rabbit's sounds. The wake-up and sleep times are shown only.
 - **Voice**: makes the rabbit say a text (it takes interactive mode for the speech, then gives it back), and plays back the last recognition (with `--asr-port`).
+- **Assistant**: the language model and its manner (the `assistant` section), and a test question answered without the rabbit.
 - **Security**: shows the token, makes a new one, and downloads the settings file.
 
 **Save** writes the settings file and sends the rabbit what changed: `config` when the applications or the language changed, `scheduleConfig` only when the schedules or the time zone changed (see [Schedules and time zones](#schedules-and-time-zones)). The previous file is kept as `settings.json.bak`. The console keeps the keys it doesn't show (`secret`, `contacts`, `messages`, `social`, ...) as they are.
@@ -235,6 +236,7 @@ The settings file is a JSON object. `settings.example.json` is an example. All k
 | `contacts` | list | The contact list that the server sends after the login. `karotz.contact.get` returns it. |
 | `messages` | list | The messages in the message store at the start. |
 | `social` | object | The social keys in `config`, for `social.init`. |
+| `assistant` | object | The assistant's model and manner: see [The assistant's settings](#the-assistants-settings). |
 | `token` | string | The token, 8 to 64 letters, digits, `.`, `_`, `~` or `-`. With it, the server refuses a controller whose password (`SERVER_TOKEN=` on the rabbit) is not the token, and refuses clients other than that rabbit that give no token. See [Security](#security). |
 
 An instance has these keys:
@@ -263,6 +265,22 @@ A contact has `firstname`, `lastname`, `alias`, `uuid` and `objects` (a list of 
 The `social` keys are `twitterConsumerKey`, `twitterConsumerSecret`, `twitterToken`, `twitterTokenSecret`, `facebookToken` and `soundcloudToken`.
 
 The server reads the settings file at the start, on `appctl.py reload` and after the console saves it. `reload` makes the message store again from the file only when the file's `messages` changed; otherwise the messages added, read or deleted since the start stay.
+
+### The assistant's settings
+
+The `assistant` section says which language model answers and how. The console's **Assistant** screen edits it and tries it. `assistant.py` reads it.
+
+| Key | Default | What it does |
+|---|---|---|
+| `url` | none | An OpenAI-compatible API, for example `http://127.0.0.1:11434/v1` (Ollama). The server posts to `<url>/chat/completions`. |
+| `model` | none | The model's name, for example `qwen3:8b`. |
+| `api_key` | none | Sent as `Authorization: Bearer <key>` when set. The console never shows it; an empty field keeps it. |
+| `instructions` | a talking rabbit, spoken answers | The system prompt. The server adds the length rule and the language (`lang`). |
+| `length` | `short` | `short` (two sentences), `medium` (four) or `long` (no limit). |
+| `relisten` | `6` | Seconds the rabbit listens again after an answer, 0 to 30. For the assistant application. |
+| `tools` | none | What the assistant may do: `music`, `ears_led`, `timer`, `weather`, `home`. Kept for the assistant application; the console's test doesn't call tools. |
+
+A reasoning model's `<think>...</think>` part is removed from the answer, so only the answer is spoken.
 
 ### Schedules and time zones
 
@@ -402,9 +420,10 @@ All endpoints are on the HTTP port (`--http-port`, default 8080).
 | `GET /admin` | The console (`admin/index.html`, `app.js`, `style.css`). |
 | `GET /admin/api/state` | The console's view: the rabbit (`connected`, `logged_in`, `address`, `interactive`), the applications and their instances, `lang`, `timezone`, `playsounds`, `schedules`, `wakeup`, the settings file, the token, whether a recognition is kept, the last 50 messages. Never an application's `secret`. |
 | `GET /admin/api/events?since=N` | The messages after the first N (`count`, `events`), and the tags of their `rfidCallback` (`tags`). |
-| `POST /admin/api/settings` | JSON with any of `lang`, `timezone`, `playsounds`, `schedules`, and `apps` with only `instances`. Checked (names, tags of 16 hexadecimal digits used once, schedules), merged into the file, written atomically after a `.bak` copy, then read again and sent (`pushed`: `config`, `schedules`). Other keys are refused (400). A file that isn't valid JSON is not overwritten (409). |
+| `POST /admin/api/settings` | JSON with any of `lang`, `timezone`, `playsounds`, `schedules` (an empty `lang` or `timezone` removes it), `assistant`, and `apps` with only `instances`. Checked (names, tags of 16 hexadecimal digits used once, schedules), merged into the file, written atomically after a `.bak` copy, then read again and sent (`pushed`: `config`, `schedules`). Other keys are refused (400). A file that isn't valid JSON is not overwritten (409). |
 | `POST /admin/api/command` | `{"cmd": "run", "args": [app, instance]}`, `info` or `reload`. No other command. |
 | `POST /admin/api/speak` | `{"text": ..., "lang": "fr-FR"}` (lang optional): says the text on the rabbit. |
+| `POST /admin/api/assistant/try` | `{"text": ...}`: the model's answer (`text`, `model`, `seconds`), or 502 with the model server's problem. |
 | `POST /admin/api/token` | Writes a new token to the settings and returns it. |
 | `GET /admin/api/settings.json`, `GET /admin/api/asr-last.wav` | The settings file; the last recognition's audio. |
 
@@ -553,6 +572,8 @@ The token protects against other people on your network, not against someone who
 `tests/app_server/test_app_server.py` starts `app_server.py` with the `protoc` codec on free local ports, with `--asr-port`. It plays the controller: it connects, answers the login, and checks what the server sends. It tests the social keys, the contact list, the pending-message flag, the message queries, `/text`, `/log`, the uploads, `info`, `system`, `pending`, `take-as`, `send-raw`, `events-since`, the commands that need interactive mode, the speech-recognition answers and the launch grammar, and the REST API (bad signature, start, command, callback, stop). The protoc argument defaults to the host protoc of the build, or `protoc` on the `PATH`.
 
 `tests/app_server/test_admin.py` tests the console without protoc, with a stand-in for the platform: the page, the state (without secrets), the tags in the messages, saving (merge, `.bak`, atomic write, what is sent, the refusals, a broken file left alone), the JSON and origin checks, the commands, speaking, the last recognition, a new token, the access rule, and that `reload` keeps the messages.
+
+`tests/app_server/test_assistant.py` tests the assistant's settings check and the bridge against a fake OpenAI-compatible server (the request, the system prompt, the key, errors), and the console's assistant screen (the key never shown, kept when empty, the test question).
 
 `tests/app_server/test_asr_server.py` tests `recognise`: the mu-law table and the upsampling, the match to the grammar (accents, punctuation, a phrase inside a longer one, nothing close), and whole sessions over TCP through the model. The sessions send the model's own recordings (German, English, Spanish, French) as the rabbit sends audio (8 kHz mu-law in 1024-byte parts, and one at 16 kHz in 2048-byte parts): each answers its own sentence with its semantic; words not in the grammar give `NOMATCH`; silence gives `NOINPUT`; a short sound first is not answered; the end of the speech comes after the silence. They need sherpa-onnx and the model files, else they are skipped: in `tools/app-server`, `uv run python -I -B ../../tests/app_server/test_asr_server.py`. It also checks, without the model, that a session's audio is taken at the rate the grammar's message gives, and at 8 kHz without one.
 

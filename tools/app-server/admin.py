@@ -26,6 +26,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import assistant
+
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "admin"
 FILES = {"index.html": "text/html; charset=UTF-8", "app.js": "text/javascript; charset=UTF-8",
@@ -52,7 +54,7 @@ def check_settings(new):
     checked; raises Refused(400, why). Keys it doesn't know are refused, so a typo is not saved."""
     if not isinstance(new, dict):
         raise Refused(400, "the settings must be a JSON object")
-    unknown = set(new) - {"lang", "timezone", "playsounds", "apps", "schedules"}
+    unknown = set(new) - {"lang", "timezone", "playsounds", "apps", "schedules", "assistant"}
     if unknown:
         raise Refused(400, f"the console doesn't change {', '.join(sorted(unknown))}")
     if new.get("lang") != "" and "lang" in new and not (isinstance(new["lang"], str) and LANG_RE.fullmatch(new["lang"])):
@@ -61,6 +63,11 @@ def check_settings(new):
         raise Refused(400, "timezone must be a zone name such as Europe/Paris")
     if "playsounds" in new and not isinstance(new["playsounds"], bool):
         raise Refused(400, "playsounds must be true or false")
+    if "assistant" in new:
+        try:
+            assistant.check(new["assistant"])
+        except ValueError as e:
+            raise Refused(400, str(e))
     tags = {}
     for key, app in (new.get("apps") or {}).items():
         if not KEY_RE.fullmatch(key) or not isinstance(app, dict):
@@ -144,6 +151,7 @@ class Admin:
         self.uploads = Path(uploads) if uploads else None
         self.log = log
         self.make_token = make_token
+        self.bridge = assistant.Bridge(apps)
 
     # ---- who may ----
 
@@ -233,6 +241,8 @@ class Admin:
                 return self.json(handler, self.command(data))
             if route == ("POST", "speak"):
                 return self.json(handler, self.speak(data))
+            if route == ("POST", "assistant/try"):
+                return self.json(handler, self.try_assistant(data))
             if route == ("POST", "token"):
                 return self.json(handler, self.new_token())
             raise Refused(404, "not found")
@@ -276,6 +286,7 @@ class Admin:
             "settings": {"lang": s.get("lang", ""), "timezone": s.get("timezone", ""),
                          "playsounds": s.get("playsounds", True), "schedules": s.get("schedules", []),
                          "wakeup": s.get("wakeup", [])},
+            "assistant": self.assistant_view(),
             "settings_file": str(self.apps.settings_path or ""),
             "token": self.access.token() or "",
             "asr_last": bool(self.uploads and (self.uploads / "asr-last.wav").is_file()),
@@ -306,6 +317,13 @@ class Admin:
                 current.pop(key, None)      # empty: the rabbit keeps its own (its page's Clock)
             elif key in new:
                 current[key] = new[key]
+        if "assistant" in new:
+            section = current.get("assistant") if isinstance(current.get("assistant"), dict) else {}
+            for key, value in new["assistant"].items():
+                if key == "api_key" and value == "":
+                    continue                # empty: the key kept as it is
+                section[key] = value
+            current["assistant"] = section
         for key, app in (new.get("apps") or {}).items():
             entry = current.setdefault("apps", {}).setdefault(key, {})
             entry["instances"] = [{k: (v.upper() if k == "rfid" else v) for k, v in inst.items() if v not in (None, "", {})}
@@ -377,6 +395,24 @@ class Admin:
                     p.command("release", [])
                 except (ValueError, RuntimeError, ConnectionError, OSError):
                     pass
+
+    def assistant_view(self):
+        """The assistant's settings without its API key (only whether one is set), and the tools."""
+        a = assistant.settings_of(self.apps.settings)
+        a["api_key_set"] = bool(a.pop("api_key"))
+        a["all_tools"] = list(assistant.TOOLS)
+        return a
+
+    def try_assistant(self, data):
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+            raise Refused(400, "give a text of 1 to 1000 characters")
+        try:
+            answer = self.bridge.chat([{"role": "user", "content": text.strip()}])
+        except assistant.AssistantError as e:
+            raise Refused(502, str(e))
+        self.log(f"admin: assistant tried ({answer['seconds']} s)")
+        return {"ok": True, **answer}
 
     def new_token(self):
         """A new token in the settings file. The rabbit needs it too (its Settings page, or
