@@ -55,9 +55,9 @@ def check_settings(new):
     unknown = set(new) - {"lang", "timezone", "playsounds", "apps", "schedules"}
     if unknown:
         raise Refused(400, f"the console doesn't change {', '.join(sorted(unknown))}")
-    if "lang" in new and not (isinstance(new["lang"], str) and LANG_RE.fullmatch(new["lang"])):
+    if new.get("lang") != "" and "lang" in new and not (isinstance(new["lang"], str) and LANG_RE.fullmatch(new["lang"])):
         raise Refused(400, "lang must look like fr-FR")
-    if "timezone" in new and not (isinstance(new["timezone"], str) and ZONE_RE.fullmatch(new["timezone"])):
+    if new.get("timezone") != "" and "timezone" in new and not (isinstance(new["timezone"], str) and ZONE_RE.fullmatch(new["timezone"])):
         raise Refused(400, "timezone must be a zone name such as Europe/Paris")
     if "playsounds" in new and not isinstance(new["playsounds"], bool):
         raise Refused(400, "playsounds must be true or false")
@@ -302,7 +302,9 @@ class Admin:
         path, current = self.read_file()
         before = json.loads(json.dumps(current))
         for key in ("lang", "timezone", "playsounds", "schedules"):
-            if key in new:
+            if key in new and new[key] == "":
+                current.pop(key, None)      # empty: the rabbit keeps its own (its page's Clock)
+            elif key in new:
                 current[key] = new[key]
         for key, app in (new.get("apps") or {}).items():
             entry = current.setdefault("apps", {}).setdefault(key, {})

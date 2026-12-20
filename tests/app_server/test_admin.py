@@ -169,6 +169,12 @@ class AdminTest(unittest.TestCase):
         reply = self.api("settings", {"schedules": [{"app": "hello", "every": 3600}], "timezone": "Europe/London"})
         self.assertEqual(reply["pushed"], ["schedules"])
 
+    def test_empty_zone_leaves_it_to_the_rabbit(self):
+        self.platform.logged_in = True
+        self.assertEqual(self.api("settings", {"timezone": ""})["pushed"], ["schedules"])
+        self.assertNotIn("timezone", json.loads(self.settings.read_text()))
+        self.assertNotIn("gmt:", self.apps.schedule_text())
+
     def test_saved_without_a_rabbit(self):
         self.assertEqual(self.api("settings", {"lang": "de-DE"})["pushed"], [])
 

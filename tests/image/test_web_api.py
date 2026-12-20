@@ -44,13 +44,13 @@ LIBRARIES = sorted(LIBRARY.parent.glob("web*.sh"))
 READ_ONLY = ["status", "get_version", "get_free_space", "tools_log", "lapinlibre/status", "lapinlibre/logs",
              "lapinlibre/ssh", "lapinlibre/tag_action", "sound_list", "voice_list", "display_cache", "snapshot_list", "snapshot_get", "tools_ps",
              "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list", "volume",
-             "lapinlibre/settings"]
+             "lapinlibre/settings", "lapinlibre/clock"]
 # The endpoints that drive the rabbit's daemons, and those that change something else.
 HARDWARE = ["leds", "ears", "ears_reset", "ears_random", "sleep", "wakeup", "sound", "sound_control", "tts",
             "snapshot", "snapshot_view", "rfid_start_record", "rfid_stop_record", "apps/moods", "apps/clock", "stories"]
 CHANGES = ["reboot", "ears_mode", "clear_cache", "clear_snapshots", "lapinlibre/snapshot_delete", "setclock", "rfid_rename", "rfid_delete",
            "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz", "volume_set",
-           "lapinlibre/settings_apply"]
+           "lapinlibre/settings_apply", "lapinlibre/clock_set"]
 CGIS = READ_ONLY + HARDWARE + CHANGES
 LISTENER = ROOT / "image/core/usr/scripts/tag_listener"
 # The tools the programs use, besides the stubs.
@@ -756,16 +756,16 @@ class EndpointTest(WebApiCase):
         page = (WWW / "index.html").read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(src|href)=\"(https?:)?//")
         # Stage 2's sections, each with its place for the result, and the endpoints they use.
-        for section in ("sleep", "led", "ears", "sound", "speech", "camera", "tags", "stick", "settings"):
+        for section in ("sleep", "clock", "led", "ears", "sound", "speech", "camera", "tags", "stick", "settings"):
             self.assertRegex(page, rf'<section id="{section}" class="card action-card">')
-        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 9)
+        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 10)
         self.assertIn('id="get-url-template"', page)
         for path in ("leds", "ears", "ears_reset", "ears_random", "ears_mode", "sleep", "wakeup", "sound", "sound_control",
                      "sound_list", "tts", "voice_list", "snapshot", "snapshot_view", "snapshot_list", "snapshot_get",
                      "clear_snapshots", "lapinlibre/snapshot_delete", "status", "rfid_start_record", "rfid_stop_record", "rfid_list_ext", "rfid_rename",
                      "rfid_delete", "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz",
                      "moods_list", "stories_list", "radios_list", "apps/moods", "apps/clock", "stories", "volume",
-                     "volume_set", "lapinlibre/settings", "lapinlibre/settings_apply"):
+                     "volume_set", "lapinlibre/settings", "lapinlibre/settings_apply", "lapinlibre/clock", "lapinlibre/clock_set"):
             self.assertRegex(script, rf'"(cgi-bin/)?{path}[?"]')
         # A tag's rabbit actions offered by the page are exactly the ones the API allows.
         allowed = re.search(r'WEB_TAG_ENDPOINTS="([^"]*)"', LIBRARY.read_text(encoding="utf-8")).group(1).split()
@@ -906,6 +906,60 @@ class SettingsTest(WebApiCase):
         self.assertEqual(self.json("lapinlibre/settings")["last_apply"], "network reverted")
         self.json("lapinlibre/settings_apply", method="POST", body="language=de-DE&restart=0")
         self.assertEqual(self.json("lapinlibre/settings")["last_apply"], "")
+
+
+class ClockTest(WebApiCase):
+    """lapinlibre/clock and lapinlibre/clock_set: the rabbit's own time zone and wake-up and sleep
+    times."""
+
+    ZONES = "Europe/Paris;CET-1CEST,M3.5.0,M10.5.0/3\nAmerica/New_York;EST5EDT,M3.2.0,M11.1.0\nEurope/Kyiv;EET-2EEST,M3.5.0/3,M10.5.0/4\n"
+
+    def setUp(self):
+        super().setUp()
+        self.box.write("etc/timezone.list", self.ZONES)
+        self.box.write("etc/TZ", "UTC0\n")
+
+    def clock_conf(self):
+        path = self.sb / "usr/etc/conf/web/clock.conf"
+        return path.read_text() if path.exists() else None
+
+    def test_nothing_kept(self):
+        reply = self.json("lapinlibre/clock")
+        self.assertEqual((reply["zone"], reply["tz"], reply["return"]), ("", "UTC0", "0"))
+        self.assertEqual(reply["days"], [{"day": d, "wake": "", "sleep": ""} for d in range(7)])
+        self.assertNotIn("zones", reply)
+        self.assertEqual(self.json("lapinlibre/clock", query="zones=1")["zones"], ["Europe/Paris", "America/New_York", "Europe/Kyiv"])
+
+    def test_zone_and_times_are_kept_and_applied(self):
+        reply = self.json("lapinlibre/clock_set", method="POST",
+                          body="zone=Europe/Kyiv&days=1&wake_1=07:00&sleep_1=22:30&wake_6=09:15&sleep_6=23:59")
+        self.assertEqual((reply["zone"], reply["return"]), ("Europe/Kyiv", "0"))
+        self.assertEqual(self.clock_conf(), "zone=Europe/Kyiv\nwake_1=07:00\nsleep_1=22:30\nwake_6=09:15\nsleep_6=23:59\n")
+        self.assertEqual((self.sb / "etc/TZ").read_text(), "EET-2EEST,M3.5.0/3,M10.5.0/4\n")
+        reply = self.json("lapinlibre/clock")
+        self.assertEqual((reply["zone"], reply["days"][1], reply["days"][0]),
+                         ("Europe/Kyiv", {"day": 1, "wake": "07:00", "sleep": "22:30"}, {"day": 0, "wake": "", "sleep": ""}))
+
+    def test_zone_alone_keeps_the_times(self):
+        self.json("lapinlibre/clock_set", method="POST", body="days=1&wake_2=06:00&sleep_2=21:00")
+        self.json("lapinlibre/clock_set", method="POST", body="zone=Europe/Paris")
+        self.assertEqual(self.clock_conf(), "zone=Europe/Paris\nwake_2=06:00\nsleep_2=21:00\n")
+        self.json("lapinlibre/clock_set", method="POST", body="days=1")
+        self.assertEqual(self.clock_conf(), "zone=Europe/Paris\n")
+
+    def test_bad_values_change_nothing(self):
+        self.json("lapinlibre/clock_set", method="POST", body="zone=Europe/Paris&days=1&wake_1=07:00&sleep_1=22:00")
+        before, tz = self.clock_conf(), (self.sb / "etc/TZ").read_text()
+        for body, word in (("zone=Mars/Olympus", "unknown"), ("zone=../../x", "zone"), ("zone=Europe/Paris%0A", "zone"),
+                           ("days=1&wake_1=7:00&sleep_1=22:00", "HH:MM"), ("days=1&wake_1=24:00&sleep_1=22:00", "HH:MM"),
+                           ("days=1&wake_1=07:00", "both"), ("days=1&wake_3=08:00&sleep_3=08:00", "same")):
+            self.assertError(self.json("lapinlibre/clock_set", method="POST", body=body), word)
+        self.assertEqual((self.clock_conf(), (self.sb / "etc/TZ").read_text()), (before, tz))
+
+    def test_damaged_file_is_read_safely(self):
+        self.box.write("usr/etc/conf/web/clock.conf", 'zone=$(reboot)\nwake_1=7am\nsleep_1=22:00\nwake_9=01:00\n')
+        reply = self.json("lapinlibre/clock")
+        self.assertEqual((reply["zone"], reply["days"][1]), ("", {"day": 1, "wake": "", "sleep": "22:00"}))
 
 
 class CostTest(WebApiCase):

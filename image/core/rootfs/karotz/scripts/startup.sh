@@ -113,10 +113,21 @@ services() {
 
 log "start"
 [ -e /etc/TZ ] || echo UTC0 > /etc/TZ
+# The rabbit's own time zone (the web page's Clock) wins over one an app server set; the page
+# (group web) may change it.
+zone=$(sed -n 's/^zone=//p' $CONF/web/clock.conf 2> /dev/null)
+if [ -n "$zone" ]; then
+    rule=$(grep -m 1 "^$zone;" /etc/timezone.list 2> /dev/null)
+    [ -n "$rule" ] && echo "${rule#*;}" > /etc/TZ
+fi
+chgrp web /etc/TZ && chmod 664 /etc/TZ
 
 # cron, with root's (possibly empty) table.
 mkdir -p /usr/spool/cron/crontabs
 [ -e /usr/spool/cron/crontabs/root ] || : > /usr/spool/cron/crontabs/root
+# The rabbit's own wake-up and sleep times (the web page's Clock): checked every minute.
+grep -q clock_tick.sh /usr/spool/cron/crontabs/root ||
+    echo "* * * * * /karotz/scripts/clock_tick.sh" >> /usr/spool/cron/crontabs/root
 crond -c /usr/spool/cron/crontabs
 
 nose_waiting

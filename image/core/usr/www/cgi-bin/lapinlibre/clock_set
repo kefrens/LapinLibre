@@ -1,0 +1,72 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# lapinlibre/clock_set: the rabbit's time zone and its wake-up and sleep times, kept in
+# /usr/etc/conf/web/clock.conf and applied at once: the zone's POSIX rule from /etc/timezone.list
+# goes to /etc/TZ (which startup.sh lets the group web write), and clock_tick.sh puts the rabbit
+# to sleep and wakes it at the times (as the sleep and wakeup endpoints do). The app server leaves
+# them alone when its settings have no timezone and no wakeup.
+#   zone                a name from /etc/timezone.list (empty: kept)
+#   wake_D, sleep_D     HH:MM for D 0 (Sunday) to 6, both or neither (neither: no times that day)
+#   days=1              the times are given: a day without them has none (default: times kept)
+. /usr/share/lapinlibre/web.sh
+web_begin change
+CLOCK=$WEB_DATA/clock.conf
+
+param zone
+[ $? = 2 ] && web_fail "parameter zone must be a time zone name"
+zone=$PV
+param_flag days 0
+set_days=$PV
+
+old_zone="" old=""
+if [ -r "$CLOCK" ]; then
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        case $_l in
+        zone=*) old_zone=${_l#zone=} ;;
+        wake_[0-6]=[0-2][0-9]:[0-5][0-9] | sleep_[0-6]=[0-2][0-9]:[0-5][0-9]) old="$old$_l$NL" ;;
+        esac
+    done < "$CLOCK"
+fi
+
+rule=""
+if [ -n "$zone" ]; then
+    case $zone in *[!A-Za-z0-9_+/-]*) web_fail "parameter zone must be a time zone name" ;; esac
+    [ -r /etc/timezone.list ] || web_fail "the list of time zones is missing"
+    while IFS=';' read -r _n _r || [ -n "$_n" ]; do
+        [ "$_n" = "$zone" ] && { rule=$_r; break; }
+    done < /etc/timezone.list
+    [ -n "$rule" ] || web_fail "unknown time zone $zone"
+    case $rule in *[!A-Za-z0-9,.:+/\<\>-]*) web_fail "the rule of $zone is damaged" ;; esac
+else
+    zone=$old_zone
+fi
+
+times=$old
+if [ "$set_days" = 1 ]; then
+    times=""
+    for d in 0 1 2 3 4 5 6; do
+        param wake_$d; _rw=$?; _w=$PV
+        param sleep_$d; _rs=$?; _s=$PV
+        [ $_rw = 2 ] || [ $_rs = 2 ] && web_fail "the times of day $d must be HH:MM"
+        [ -z "$_w$_s" ] && continue
+        [ -n "$_w" ] && [ -n "$_s" ] || web_fail "day $d needs both a wake-up and a sleep time"
+        for _t in "$_w" "$_s"; do
+            case $_t in [01][0-9]:[0-5][0-9] | 2[0-3]:[0-5][0-9]) ;; *) web_fail "the times of day $d must be HH:MM (00:00 to 23:59)" ;; esac
+        done
+        [ "$_w" != "$_s" ] || web_fail "day $d: the wake-up and sleep times are the same"
+        times="${times}wake_$d=$_w${NL}sleep_$d=$_s$NL"
+    done
+fi
+
+mkdir -p "$WEB_DATA" || web_fail "the clock settings couldn't be kept"
+{ [ -n "$zone" ] && printf 'zone=%s\n' "$zone"; printf '%s' "$times"; } > "$CLOCK.new" &&
+    mv -f "$CLOCK.new" "$CLOCK" || { rm -f "$CLOCK.new"; web_fail "the clock settings couldn't be kept"; }
+if [ -n "$rule" ]; then
+    printf '%s\n' "$rule" > /etc/TZ || web_fail "the time zone couldn't be set (/etc/TZ)"
+fi
+web_ok
+jo_begin
+jo_str zone "$zone"
+jo_str time "$(date '+%Y-%m-%d %H:%M')"
+jo_str return 0
+reply_json "{$JO}"

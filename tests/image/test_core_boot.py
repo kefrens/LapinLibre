@@ -488,6 +488,45 @@ class NetworkTrialTest(unittest.TestCase):
         self.assertEqual(self.conf("web/pending.result"), "network reverted\n")
 
 
+class ClockTickTest(unittest.TestCase):
+    """clock_tick.sh: at today's wake-up or sleep minute in clock.conf, the web API's endpoint runs
+    as the user web; at any other minute, nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        (sb / "usr/etc/conf/web").mkdir(parents=True)
+        (sb / "usr/share/lapinlibre").mkdir(parents=True)
+        (sb / "usr/share/lapinlibre/web.sh").write_text("WEB_USER=admin\n")
+        self.log = sb / "actions.log"
+        stub(sb / "bin/logger", "exit 0")
+        stub(sb / "bin/setuidgid", f'echo "as $1: $(echo "$@" | grep -o "REMOTE_USER=[a-z]*") $(echo "$@" | grep -o "SCRIPT_NAME=[^ ]*")" >> {self.log}')
+        self.script = sandboxed("clock_tick.sh", sb, ("/usr/etc/conf", "/usr/share/lapinlibre", "/usr/www"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tick(self, now):
+        stub(self.sb / "bin/date", f'echo "{now}"')
+        subprocess.run(["sh", "-c", f"PATH={self.sb}/bin:$PATH\n" + self.script], capture_output=True, timeout=30)
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_no_file_does_nothing(self):
+        self.assertEqual(self.tick("1 07:00"), [])
+
+    def test_wake_and_sleep_minutes(self):
+        (self.sb / "usr/etc/conf/web/clock.conf").write_text("zone=Europe/Paris\nwake_1=07:00\nsleep_1=22:30\nwake_2=06:00\n")
+        self.assertEqual(self.tick("1 06:59"), [])
+        self.assertEqual(self.tick("2 07:00"), [])
+        self.assertEqual(self.tick("1 07:00"), ["as web: REMOTE_USER=admin SCRIPT_NAME=/cgi-bin/wakeup"])
+        self.assertEqual(self.tick("1 22:30")[-1], "as web: REMOTE_USER=admin SCRIPT_NAME=/cgi-bin/sleep")
+
+    def test_startup_schedules_the_tick(self):
+        text = (ROOT / "image/core/rootfs/karotz/scripts/startup.sh").read_text()
+        self.assertIn('echo "* * * * * /karotz/scripts/clock_tick.sh" >> /usr/spool/cron/crontabs/root', text)
+        self.assertIn("chgrp web /etc/TZ && chmod 664 /etc/TZ", text)
+
+
 BUTTON = "/com/mindscape/karotz/Button"
 KAROTZ = "com.mindscape.karotz.KarotzInterface"
 WATCHER = ROOT / "image/core/usr/scripts/dbus_watcher"

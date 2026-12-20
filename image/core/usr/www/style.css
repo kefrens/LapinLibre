@@ -539,3 +539,25 @@ textarea {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
+
+/* Clock: one row per day, a wake-up and a sleep time. */
+.clock-days {
+  border-collapse: collapse;
+  margin: 8px 0;
+}
+
+.clock-days th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 4px 8px 4px 0;
+}
+
+.clock-days td {
+  padding: 3px 8px 3px 0;
+}
+
+.clock-days input {
+  width: auto;
+}

@@ -269,7 +269,7 @@ function renderPlans() {
   const pad = (n) => String(n).padStart(2, "0");
   $("plans-wakeup").textContent = s.wakeup.length
     ? s.wakeup.map((w) => `${days[w.day % 7]} ${pad(w.wake[0])}:${pad(w.wake[1])}–${pad(w.sleep[0])}:${pad(w.sleep[1])}`).join(" · ")
-    : "None in the settings file: the rabbit keeps its own.";
+    : "None in the settings file: the rabbit keeps its own (its page, Clock).";
   $("plans-save").disabled = true;
 }
 
@@ -281,8 +281,8 @@ function markPlans() {
 async function savePlans() {
   $("plans-save").disabled = true;
   const body = { schedules: [...$("plans-list").children].map((tr) => tr.read()), playsounds: $("plans-sounds").checked };
-  if ($("plans-lang").value.trim()) body.lang = $("plans-lang").value.trim();
-  if ($("plans-zone").value.trim()) body.timezone = $("plans-zone").value.trim();
+  body.lang = $("plans-lang").value.trim();
+  body.timezone = $("plans-zone").value.trim();
   try {
     const r = await api("settings", body);
     say("plans-result", r.pushed.length ? "Saved and sent to the rabbit." : "Saved. The rabbit gets it at its next login.");

@@ -22,6 +22,15 @@ This section gives the procedures for the usual tasks. Replace `<password>` with
 4. Start the rabbit. At the start, the rabbit changes the password into a hash and deletes the plain text.
 5. To remove the password, leave `WEB_PASSWORD=` empty and run the install again. The page then has no login.
 
+### Set the rabbit's time zone and sleep times
+
+1. Open the web page and go to **Clock**.
+2. Choose the time zone.
+3. For each day, type a wake-up time and a sleep time, or leave both empty.
+4. Click **Save**. The time zone applies at once.
+
+The rabbit goes to sleep and wakes up at these times by itself, as the Sleep buttons do, even when the app server is off. Leave `timezone` and `wakeup` out of the app server's settings, so the server doesn't change them (see [app-server.md](app-server.md#schedules-and-time-zones)).
+
 ### Change the rabbit's settings from the page
 
 1. Open the web page and go to **Settings**. The form shows the current values. It never shows a password: a field that has one says so.
@@ -321,6 +330,7 @@ The page loads `status` first, and again every 30 s while the page is visible, a
 |---|---|---|
 | Status | Shows the rabbit, the network, the system, the servers and the daemons. Warns when telnet is on. | `status` |
 | Sleep | Go to sleep, wake up, wake up silently. | `sleep`, `wakeup` |
+| Clock | The local time; the time zone (from `/etc/timezone.list`); a wake-up and a sleep time for each day. | `lapinlibre/clock`, `lapinlibre/clock_set` |
 | LED | Colour swatches, colour, pulse, second colour, period; set or turn off. Shows the LED that the API set last. | `leds` |
 | Ears | Move to two positions (0 to 16), with or without recalibration; recalibrate; random; turn the API's ear moves off or on. | `ears`, `ears_reset`, `ears_random`, `ears_mode` |
 | Sound | The volume slider (sent when it is let go); the list of sounds with a play button; play a URL; pause or resume, stop, previous, next. | `volume`, `volume_set`, `sound_list`, `sound`, `sound_control` |
@@ -518,6 +528,8 @@ With `format=xml`, the answer is `<?xml ...?><OPENKAROTZ>` with the elements `VE
 | `lapinlibre/tag_action` (read) | `tag` (required) | A learned tag's action, for the page's tag editor. Never sends a stored password. | `return`, `tag`, `cmd` (`0` none, `3` a URL request, `5` one of the API's endpoints); for `5`: `endpoint` and `query`; for `3`: `url`, `user` and `password_set` (`1` when a password is stored) |
 | `lapinlibre/snapshot_delete` (change) | `filename` (required): a picture's name as `snapshot` gave it (`snapshot_<time>.jpg`) | Deletes that stored picture and its thumbnail. Any other name, or one not stored, is refused. | `return`, `filename` |
 | `lapinlibre/ssh` (read) | none | What the SSH section of the page shows. Never sends a key itself. | `return`, `enabled` (`1` when `/usr/karotz/.ssh/authorized_keys` has a key, as `/var/run/ssh/authorized_keys` shows it), `keys` (a list of `{"type", "comment", "fingerprint"}`), `host_keys` (a list of `{"type", "fingerprint"}` of the keys in `/usr/etc/conf/dropbear`, from their public lines in `/var/run/ssh/host_keys`), `hostname`, `ip`, `users` (`["root","karotz"]`), `telnet` |
+| `lapinlibre/clock` (read) | `zones` 1 adds the list of zones (0) | The rabbit's own time zone and times, from `/usr/etc/conf/web/clock.conf`. | `return`, `zone` (empty when none is kept), `tz` (the first line of `/etc/TZ`), `time` (local, `YYYY-MM-DD HH:MM`), `days` (7 of `{"day": 0-6, "wake": "HH:MM", "sleep": "HH:MM"}`, 0 is Sunday, empty times for none), with `zones=1`: `zones` (the names of `/etc/timezone.list`) |
+| `lapinlibre/clock_set` (change) | `zone`: a name of `/etc/timezone.list` (empty keeps it); `days` 1: the times below replace all the kept ones (0 keeps them); `wake_D` and `sleep_D` for D 0 to 6: `HH:MM`, both or neither | Keeps the zone and times in `clock.conf` and writes the zone's POSIX rule to `/etc/TZ` at once. `clock_tick.sh` (cron, every minute, as root) runs `wakeup` or `sleep` as the user `web` at those times. | `return`, `zone`, `time` |
 | `lapinlibre/settings` (read) | none | The settings the Settings section shows. Never sends a password or the token, only whether one is set. | `return`, `hostname`, `language`, `wifi_ssid`, `address_mode` (`dhcp` or `fixed`), `ip`, `netmask`, `gateway`, `dns`, `server`, `tts_server`, `asr_server`, `web_password`, `server_token`, `telnet` (each `1` when set or on), `pending` (`1` when settings wait for the next start), `last_apply` (`applied`, `failed`, `network reverted` or empty) |
 | `lapinlibre/settings_apply` (change) | Any of the keys of `lapinlibre.txt` in lower case: `wifi_ssid`, `wifi_password`, `ip`, `netmask`, `gateway`, `dns`, `hostname`, `language`, `server`, `tts_server`, `asr_server`, `server_token`, `web_password`, `telnet` (`yes` or `no`); `web_password_off` `1` removes the web password; `restart` `0` keeps the settings without a restart (default `1`). An empty value keeps the rabbit's. | Writes the values as `/usr/etc/conf/web/pending.txt` (mode 0600) after `applysettings.sh --check-pending` has checked them; a bad value is refused with the check's message and nothing is kept. Then restarts the rabbit 10 s later, unless `restart=0`. At the next start, `linuxrc` applies the file with `applysettings.sh --pending` and writes the outcome to `pending.result`. A new Wi-Fi network is tried for 2 minutes by `startup.sh`, which puts the old one back on failure. | `return`, `restart` |
 

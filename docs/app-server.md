@@ -266,6 +266,8 @@ The server reads the settings file at the start, on `appctl.py reload` and after
 
 ### Schedules and time zones
 
+The rabbit keeps its own time zone and wake-up and sleep times (its web page's **Clock**). Leave `timezone` and `wakeup` out of the settings: the server then sends neither, and the rabbit keeps its own. Without `timezone`, `run` takes this computer's local time for the rabbit's. With them, each `scheduleConfig` sets the rabbit's zone and adds the controller's own wake-up and sleep entries, as below, and the rabbit's zone is set back from its Clock at its next start.
+
 Each `scheduleConfig` replaces all the schedules on the rabbit and applies the wake-up and sleep times again. On a day with a wake-up time, this can reset the rabbit if no application is in interactive mode. Thus the server sends `scheduleConfig` only after the login, on `reload` and on `run`.
 
 The rabbit's `/etc/timezone.list` is old. Some zones on the rabbit use old daylight-saving rules, and some new zone names (for example `Europe/Kyiv`) are missing. An unknown name gives Central European time. For these zones, use a listed zone with the same offset and the same daylight-saving rules.

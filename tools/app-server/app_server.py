@@ -747,16 +747,18 @@ class Platform:
         elif instance not in names:
             raise ValueError(f"{key} has no instance {instance!r} (its instances: {', '.join(names)})")
         zone = self.apps.settings.get("timezone")
-        if not zone:
-            raise ValueError('run needs "timezone" in the settings: the rabbit\'s time zone, by the name '
-                             'its /etc/timezone.list uses (for example "Europe/Paris")')
         # The platform has no "start this application" message, so this is a
         # one-shot date schedule RUN_DELAY_S ahead, in the rabbit's local time
         # (the same scheduleConfig sets its clock and zone). scheduler-daemon
         # drops a fully specified date entry once it has fired, so nothing
         # has to be removed afterwards: a second scheduleConfig would arrive
         # while the application is starting, and could reset the rabbit.
-        when, source = zone_time(time.time() + RUN_DELAY_S, zone)
+        if zone:
+            when, source = zone_time(time.time() + RUN_DELAY_S, zone)
+        else:
+            # The rabbit keeps its own zone (its page's Clock): this computer's is taken for it.
+            when = datetime.datetime.fromtimestamp(time.time() + RUN_DELAY_S)
+            source, zone = "this computer's local time, as the settings have no timezone", "local"
         date = (f"scheduleDate {{ year: {when.year} month: {when.month} day: {when.day} "
                 f"hour: {when.hour} minute: {when.minute} second: {when.second} }}")
         self.send(self.apps.schedule_text([(key, instance, date)]))

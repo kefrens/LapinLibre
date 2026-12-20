@@ -44,6 +44,25 @@
       <p class="result" aria-live="polite"></p>
     </section>
 
+    <section id="clock" class="card action-card">
+      <div class="title-row">
+        <h2>Clock</h2>
+      </div>
+      <p id="clock-state" class="state"></p>
+      <label class="block">Time zone
+        <select id="clock-zone"></select>
+      </label>
+      <table class="clock-days">
+        <thead><tr><th>Day</th><th>Wake up</th><th>Sleep</th></tr></thead>
+        <tbody id="clock-days"></tbody>
+      </table>
+      <div class="controls">
+        <button type="button" id="clock-save">Save</button>
+      </div>
+      <p class="note">The rabbit sleeps and wakes up at these times by itself, also without the app server. Leave both times empty for a day without them.</p>
+      <p class="result" aria-live="polite"></p>
+    </section>
+
     <section id="led" class="card action-card">
       <div class="title-row">
         <h2>LED</h2>

@@ -346,6 +346,64 @@
     },
   };
 
+  // The rabbit's own time zone and wake-up and sleep times (lapinlibre/clock, clock_set).
+  const CLOCK_DAYS = [[1, "Monday"], [2, "Tuesday"], [3, "Wednesday"], [4, "Thursday"], [5, "Friday"],
+    [6, "Saturday"], [0, "Sunday"]];
+
+  const clock = {
+    cardId: "clock",
+    loaded: false,
+
+    init() {
+      const body = $("clock-days");
+      for (const [day, name] of CLOCK_DAYS) {
+        body.appendChild(el("tr", {}, [
+          el("td", { text: name }),
+          el("td", {}, [el("input", { type: "time", id: "clock-wake-" + day, "aria-label": name + " wake-up" })]),
+          el("td", {}, [el("input", { type: "time", id: "clock-sleep-" + day, "aria-label": name + " sleep" })]),
+        ]));
+      }
+      onClick("clock-save", () => clock.save());
+    },
+
+    async refresh() {
+      let reply;
+      try {
+        reply = await api("lapinlibre/clock", clock.loaded ? {} : { zones: "1" });
+      } catch (e) {
+        return;
+      }
+      if (problemOf(reply)) return;
+      const c = reply.data;
+      if (!clock.loaded && Array.isArray(c.zones)) {
+        const select = $("clock-zone");
+        select.appendChild(el("option", { value: "", text: c.zone ? "Unchanged" : "Not set (" + c.tz + ")" }));
+        for (const zone of c.zones) select.appendChild(el("option", { value: zone, text: zone.replace(/_/g, " ") }));
+        clock.loaded = true;
+      }
+      $("clock-zone").value = c.zone || "";
+      for (const d of c.days || []) {
+        $("clock-wake-" + d.day).value = d.wake || "";
+        $("clock-sleep-" + d.day).value = d.sleep || "";
+      }
+      $("clock-state").textContent = "Local time on the rabbit: " + c.time + (c.zone ? " (" + c.zone.replace(/_/g, " ") + ")." : ".");
+    },
+
+    save() {
+      const params = { days: "1" };
+      if ($("clock-zone").value) params.zone = $("clock-zone").value;
+      for (const [day] of CLOCK_DAYS) {
+        const wake = $("clock-wake-" + day).value;
+        const sleepAt = $("clock-sleep-" + day).value;
+        if (wake) params["wake_" + day] = wake;
+        if (sleepAt) params["sleep_" + day] = sleepAt;
+      }
+      act("clock", "lapinlibre/clock_set", params, "Saved.").then((data) => {
+        if (data) clock.refresh();
+      });
+    },
+  };
+
   // The swatches' colours (the LED shows red, green and blue light mixed). A swatch only fills in the
   // colour; "Set the LED" sends it.
   const SWATCHES = [["Red", "#ff0000"], ["Orange", "#ff8800"], ["Yellow", "#ffff00"], ["Green", "#00ff00"],
@@ -1383,7 +1441,7 @@
     },
   };
 
-  const SECTIONS = [status, sleep, led, ears, sound, speech, camera, tags, stick, logs, ssh, settings, restart];
+  const SECTIONS = [status, sleep, clock, led, ears, sound, speech, camera, tags, stick, logs, ssh, settings, restart];
 
   // The sections' own lists, each loaded the first time its section comes into view (or all at
   // once, side by side, where the browser can't tell), so opening the page asks the rabbit only
