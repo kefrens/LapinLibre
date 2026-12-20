@@ -25,6 +25,7 @@
         <h2>Status</h2>
         <button type="button" id="status-refresh">Refresh</button>
       </div>
+      <p id="setup-wifi" class="warning" hidden>The rabbit couldn't join its Wi-Fi, so it opened its own setup network, <strong id="setup-wifi-name"></strong>, for 15 minutes. Fill in the Wi-Fi in <a href="#settings">Settings</a> and apply: the rabbit restarts with it.</p>
       <p id="telnet-warning" class="warning" hidden>Telnet is on: anyone on your network can get a root shell on this rabbit without a password. Set <code>TELNET=no</code> in <code>lapinlibre.txt</code> and run the install to turn it off.</p>
       <div id="status-groups" class="groups"></div>
       <p id="status-updated" class="note"></p>

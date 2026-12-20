@@ -68,7 +68,7 @@ BUILD = "v0.9-12-g96f4966"
 LAPINLIBRE_KEYS = ["build", "build_id", "hostname", "ip", "netmask", "gateway", "dns", "address_mode", "wifi_ssid",
                    "wifi_signal", "mac", "time", "timezone", "uptime", "load", "mem_total_kb", "mem_free_kb",
                    "usr_free_kb", "usr_used_percent", "usb_mounted", "language", "app_server", "speech_server",
-                   "controller", "learning_left", "daemons", "ssh", "telnet", "web_user"]
+                   "controller", "learning_left", "daemons", "ssh", "telnet", "setup_wifi", "web_user"]
 STATUS_KEYS = ["version", "ears_disabled", "sleep", "sleep_time", "led_color", "led_pulse", "tts_cache_size",
                "usb_free_space", "karotz_free_space", "eth_mac", "wlan_mac", "nb_tags", "nb_moods", "nb_sounds",
                "nb_stories", "karotz_percent_used_space", "usb_percent_used_space", "data_dir", "return", "lapinlibre"]
@@ -522,7 +522,7 @@ class EndpointTest(WebApiCase):
                     "mem_total_kb": 59884, "mem_free_kb": 20000, "usr_free_kb": 65332, "usr_used_percent": 42,
                     "usb_mounted": "0", "language": "en-GB", "app_server": "192.168.1.10",
                     "speech_server": "http://192.168.1.10:8081/en", "controller": "available", "learning_left": 0,
-                    "ssh": "0", "telnet": "0", "web_user": "admin"}
+                    "ssh": "0", "telnet": "0", "setup_wifi": "", "web_user": "admin"}
         for key, value in expected.items():
             self.assertEqual(reply[key], value, key)
         self.assertRegex(reply["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$")

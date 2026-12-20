@@ -178,6 +178,8 @@
       const name = s.hostname || "lapinlibre";
       $("subtitle").textContent = name + ".local" + (s.ip ? " – " + s.ip : "");
       $("telnet-warning").hidden = s.telnet !== "1";
+      $("setup-wifi").hidden = !s.setup_wifi;
+      if (s.setup_wifi) $("setup-wifi-name").textContent = s.setup_wifi;
       const groups = $("status-groups");
       clear(groups);
       groups.appendChild(group("Rabbit", [

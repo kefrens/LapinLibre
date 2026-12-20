@@ -366,5 +366,7 @@ lapinlibre_status() {
     jo_raw daemons "$_daemons"
     ssh_enabled && jo_str ssh 1 || jo_str ssh 0
     telnet_on && jo_str telnet 1 || jo_str telnet 0
+    first_line /var/run/setup-ap.on
+    jo_str setup_wifi "$FL"
     if [ -s "$WEB_HASH" ]; then jo_str web_user "$WEB_USER"; else jo_str web_user ""; fi
 }

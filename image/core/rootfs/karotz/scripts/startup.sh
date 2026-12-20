@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # The start, run once by init: the time zone, cron, the Wi-Fi (network.sh; new settings from the
-# web page are tried and put back when they fail), then the services
+# web page are tried and put back when they fail; without a network, the setup Wi-Fi for 15
+# minutes, setup_ap.sh), then the services
 # (/etc/init.d/S??*), the clock and the ready signal. The nose pulses cyan while it waits for the
 # Wi-Fi and the clock. Without a network the nose turns solid red and the Wi-Fi is retried in the background until
 # it comes up; the services start then. init's other lines (SSH, telnet, power) don't wait for it.
@@ -19,6 +20,8 @@ CONF=/usr/etc/conf
 # to give an address, else the old settings come back and the rabbit restarts with them.
 TRIAL=$CONF/network.trial
 TRIAL_WAIT=120
+# Without a network: the setup Wi-Fi stays open this long (minutes), then the retries go on.
+SETUP_AP_MINUTES=15
 RESULT=$CONF/web/pending.result
 # Before this time (2026-01-01) the clock counts as not set, as karotzVM's HTTPS counts it.
 CLOCK_SET_AFTER=1767225600
@@ -140,6 +143,8 @@ else
     nose_red
     log "no network"
     (
+        # Once per start: the setup Wi-Fi (setup_ap.sh), so a phone can give the rabbit its network.
+        /karotz/scripts/setup_ap.sh $SETUP_AP_MINUTES || log "no setup Wi-Fi"
         while :; do
             sleep $RETRY_EVERY
             nose_waiting

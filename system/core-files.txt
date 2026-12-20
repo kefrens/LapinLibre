@@ -1306,6 +1306,7 @@ rootfs:karotz/scripts/web-files.sh f 0755 0:0 core  # the web user's folders and
 rootfs:karotz/scripts/applysettings.sh f 0755 0:0 generated  # the key's image/usbkey/applysettings.sh: linuxrc applies the web page's settings with it, settings_apply checks them
 rootfs:karotz/scripts/clock_tick.sh f 0755 0:0 core  # the rabbit's own wake-up and sleep times, run by cron every minute
 rootfs:karotz/scripts/update_tick.sh f 0755 0:0 core  # an update asked for on the web page: downloads it to the USB key, then restarts into its install
+rootfs:karotz/scripts/setup_ap.sh f 0755 0:0 core  # the setup Wi-Fi: an open access point with the web page, when the rabbit has no network
 rootfs:lib/firmware/rt73.bin f 0644 0:0 generated  # the Wi-Fi's firmware, linux-firmware 20260916
 rootfs:lib/firmware/LICENCE.ralink-firmware.txt f 0644 0:0 generated  # its licence, which must travel with it
 

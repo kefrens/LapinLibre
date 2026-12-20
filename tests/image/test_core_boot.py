@@ -616,6 +616,66 @@ class UpdateTickTest(unittest.TestCase):
         self.assertIn('echo "* * * * * /karotz/scripts/update_tick.sh" >> /usr/spool/cron/crontabs/root', text)
 
 
+class SetupApTest(unittest.TestCase):
+    """setup_ap.sh with stand-in network tools: the open network's name and settings, the address,
+    DHCP and DNS, the marker the page reads, and everything stopped at the end."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        for d in ("var/run", "var/lib", "sys/class/net/wlan0"):
+            (sb / d).mkdir(parents=True)
+        (sb / "sys/class/net/wlan0/address").write_text("00:0e:8e:12:ab:cd\n")
+        self.log = sb / "actions.log"
+        for tool in ("ifconfig", "killall", "udhcpd", "logger"):
+            stub(sb / "bin" / tool, f'echo "{tool} $*" >> {self.log}')
+        stub(sb / "bin/sleep", "exit 0")
+        stub(sb / "bin/pidof", "echo 4242")
+        stub(sb / "bin/dnsd", f'echo "dnsd $*" >> {self.log}')
+        stub(sb / "karotz/bin/led", f'echo "led $*" >> {self.log}')
+        # wpa_supplicant: records its config while the network is up.
+        stub(sb / "bin/wpa_supplicant", f'echo "wpa_supplicant $*" >> {self.log}; '
+                                        f'cp {sb}/var/run/setup-ap/wpa.conf {sb}/wpa.copy; cp {sb}/var/run/setup-ap/udhcpd.conf {sb}/dhcp.copy; '
+                                        'exit ${WPA_FAIL:-0}')
+        self.script = sandboxed("setup_ap.sh", sb, ("/var/run", "/var/lib", "/sys/class", "/karotz/bin"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_ap(self, fail=False):
+        env = {"PATH": f"{self.sb}/bin:/usr/bin:/bin", "WPA_FAIL": "1" if fail else "0"}
+        r = subprocess.run(["sh", "-c", self.script, "setup_ap.sh", "0"], env=env, capture_output=True, timeout=30)
+        return r.returncode, self.log.read_text().splitlines()
+
+    def test_open_network_then_closed(self):
+        rc, actions = self.run_ap()
+        self.assertEqual(rc, 0)
+        wpa = (self.sb / "wpa.copy").read_text()
+        self.assertIn('ssid="LapinLibre-ABCD"', wpa)
+        self.assertIn("mode=2", wpa)
+        self.assertIn("key_mgmt=NONE", wpa)
+        self.assertIn("option dns 192.168.4.1", (self.sb / "dhcp.copy").read_text())
+        self.assertIn("ifconfig wlan0 192.168.4.1 netmask 255.255.255.0 up", actions)
+        self.assertTrue(any(a.startswith("wpa_supplicant -B -iwlan0 -Dnl80211") for a in actions))
+        self.assertTrue(any(a.startswith("dnsd -d -c") for a in actions))
+        self.assertTrue(any(a.startswith("led -l 0000FF") for a in actions))
+        self.assertIn("ifconfig wlan0 0.0.0.0 down", actions)
+        self.assertFalse((self.sb / "var/run/setup-ap.on").exists())
+        self.assertFalse((self.sb / "var/run/setup-ap").exists())
+
+    def test_no_access_point_mode(self):
+        rc, actions = self.run_ap(fail=True)
+        self.assertEqual(rc, 1)
+        self.assertFalse(any(a.startswith(("udhcpd", "dnsd")) for a in actions))
+        self.assertFalse((self.sb / "var/run/setup-ap.on").exists())
+
+    def test_startup_opens_it_once_without_a_network(self):
+        text = (ROOT / "image/core/rootfs/karotz/scripts/startup.sh").read_text()
+        self.assertIn("/karotz/scripts/setup_ap.sh $SETUP_AP_MINUTES", text)
+        self.assertIn("SETUP_AP_MINUTES=15", text)
+        self.assertIn("BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT=y", (ROOT / "system/buildroot.config").read_text())
+
+
 BUTTON = "/com/mindscape/karotz/Button"
 KAROTZ = "com.mindscape.karotz.KarotzInterface"
 WATCHER = ROOT / "image/core/usr/scripts/dbus_watcher"

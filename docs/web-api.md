@@ -567,6 +567,7 @@ The fields of `lapinlibre/status`:
 | `controller` | The controller's state in words: `connecting`, `connected`, `available`, `updating`, `updating configuration`, `interactive`, `leaving interactive mode`, `disconnected`, `asleep`, `waking up`, `state <n>` or `not running`. |
 | `daemons` | An object with `1` or `0` for each program: `led`, `rfid`, `webcam`, `button`, `ears`, `multimedia`, `voice`, `scheduler`, `serial`, `k2k` (each `<name>-daemon`), `controller`, `mpd`, `mdnsd`. |
 | `ssh`, `telnet` | `1` when SSH logins are possible; `1` when telnet is on. |
+| `setup_wifi` | The setup Wi-Fi's name while it is open (`/var/run/setup-ap.on`), else empty. The page then shows a banner. |
 | `web_user` | `admin` when a web password is set, else empty. |
 
 ### Compatibility

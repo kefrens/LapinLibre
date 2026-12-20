@@ -43,6 +43,16 @@ The install applies the settings and the rabbit starts as usual. Nothing is writ
 
 The web page's **Settings** section changes the same settings without the key. See [web-api.md](web-api.md#change-the-rabbits-settings-from-the-page).
 
+### Give the rabbit a new Wi-Fi network without the key
+
+When the rabbit can't join its Wi-Fi at the start (a new box, a changed password), it opens its own setup network for 15 minutes. The nose pulses blue.
+
+1. On a phone or a computer, join the open network `LapinLibre-XXXX` (XXXX: the end of the rabbit's MAC address).
+2. Open `http://192.168.4.1` (any address works: the rabbit answers every name).
+3. In **Settings**, type the Wi-Fi name and password (and the app server), then click **Apply and restart**.
+
+The rabbit restarts and tries the new network for 2 minutes; if it gets no address, it puts the old settings back. After 15 minutes without new settings, the setup network closes and the rabbit goes on trying its own network. The setup network is open because the rabbit has no screen to show a password; it only gives the web page, which keeps its own password.
+
 ### Install the same build again
 
 1. Connect to the rabbit with SSH: `ssh karotz@lapinlibre.local`.
