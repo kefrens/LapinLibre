@@ -10,6 +10,7 @@ Needs the network (or the download cache) for the pinned RT73 firmware.
 import contextlib
 import io
 import shutil
+import re
 import subprocess
 import sys
 import tempfile
@@ -434,6 +435,57 @@ class NetworkTest(unittest.TestCase):
         self.up(address=False)
         rc, _ = self.run_network(limit="1")
         self.assertEqual(rc, 1)
+
+
+class NetworkTrialTest(unittest.TestCase):
+    """startup.sh's network_first: new Wi-Fi settings from the web page are kept when they give an
+    address, else the old ones come back and the rabbit restarts."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        (sb / "usr/etc/conf/web").mkdir(parents=True)
+        self.log = sb / "actions.log"
+        stub(sb / "bin/reboot", f'echo reboot >> {self.log}')
+        script = sandboxed("startup.sh", sb, ("/usr/etc/conf", "/karotz/scripts/network.sh"))
+        body = re.search(r"(?ms)^network_first\(\) \{.*?^\}\n", script).group(0)
+        head = "".join(line + "\n" for line in script.splitlines() if re.match(r"(CONF|TRIAL|TRIAL_WAIT|RESULT|NETWORK_WAIT)=", line))
+        self.script = f"PATH={sb}/bin:$PATH\nlog() {{ :; }}\n{head}{body}network_first; echo rc=$? >> {self.log}\n"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_first(self, works):
+        stub(self.sb / "karotz/scripts/network.sh", f'echo "network $1" >> {self.log}; exit {0 if works else 1}')
+        subprocess.run(["sh", "-c", self.script], capture_output=True, timeout=30)
+        return self.log.read_text().splitlines()
+
+    def conf(self, name):
+        path = self.sb / "usr/etc/conf" / name
+        return path.read_text() if path.exists() else None
+
+    def trial(self):
+        for name, text in (("wpa.conf", "new\n"), ("wpa.conf.prev", "old\n"), ("network.conf", "IP=new\n"),
+                           ("network.conf.prev", "IP=old\n"), ("network.trial", "")):
+            (self.sb / "usr/etc/conf" / name).write_text(text)
+
+    def test_no_trial_is_the_usual_start(self):
+        actions = self.run_first(True)
+        self.assertEqual(actions[-1], "rc=0")
+        self.assertNotIn("network 120", actions)
+
+    def test_working_settings_are_kept(self):
+        self.trial()
+        actions = self.run_first(True)
+        self.assertEqual(actions, ["network 120", "rc=0"])
+        self.assertEqual((self.conf("wpa.conf"), self.conf("wpa.conf.prev"), self.conf("network.trial")), ("new\n", None, None))
+
+    def test_failing_settings_are_put_back(self):
+        self.trial()
+        actions = self.run_first(False)
+        self.assertEqual(actions, ["network 120", "reboot"])
+        self.assertEqual((self.conf("wpa.conf"), self.conf("network.conf"), self.conf("network.trial")), ("old\n", "IP=old\n", None))
+        self.assertEqual(self.conf("web/pending.result"), "network reverted\n")
 
 
 BUTTON = "/com/mindscape/karotz/Button"

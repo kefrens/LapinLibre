@@ -22,6 +22,17 @@ This section gives the procedures for the usual tasks. Replace `<password>` with
 4. Start the rabbit. At the start, the rabbit changes the password into a hash and deletes the plain text.
 5. To remove the password, leave `WEB_PASSWORD=` empty and run the install again. The page then has no login.
 
+### Change the rabbit's settings from the page
+
+1. Open the web page and go to **Settings**. The form shows the current values. It never shows a password: a field that has one says so.
+2. Change what you want. A changed field gets an orange border. Leave the other fields as they are.
+3. Click **Apply and restart**. The rabbit checks the values with the USB key's own rules and refuses a bad one at once. Then it restarts and applies the settings at the start, as root. **Save without restart** keeps them for the next start.
+4. The section shows when the settings are waiting, and how the last ones went: applied, failed, or `network reverted`.
+
+A new Wi-Fi network is a trial. If the rabbit gets no address with it in 2 minutes, it puts the old network back and restarts. To change the Wi-Fi or the fixed address, type the Wi-Fi password again.
+
+**Backup** saves the form as a `lapinlibre.txt` without the passwords and the token. **Restore** reads such a file (or the key's own `lapinlibre.txt`) and fills the form. Nothing changes until you apply it.
+
 ### Change the LED colour
 
 1. Open the web page.
@@ -319,6 +330,7 @@ The page loads `status` first, and again every 30 s while the page is visible, a
 | Radio, moods and stories | The lists from the USB key, each with a play button; a random mood. Tells how to make the files when a list is empty. | `radios_list`, `moods_list`, `stories_list`, `sound`, `apps/moods`, `stories` |
 | Logs | Show the system, kernel or `mpd` log (1 to 1000 lines); save it as a file. | `lapinlibre/logs` |
 | SSH | Shows if SSH logins are possible, the commands to connect, the installed keys and the host key fingerprints. | `lapinlibre/ssh` |
+| Settings | The rabbit's settings (Wi-Fi, fixed address, name, language, servers, token, web password, telnet), sent with or without a restart; the waiting settings and the last outcome; save the form as a `lapinlibre.txt` without secrets, or fill it from one. | `lapinlibre/settings`, `lapinlibre/settings_apply` |
 | Restart | Restart the rabbit after a confirmation, then wait until it answers again (5 minutes at most). | `reboot`, `lapinlibre/status` |
 
 After each action, the section shows "The URL of this action": the `GET` URL that does the same action. The URL never contains a password; the page shows `<password>` in its place.
@@ -506,6 +518,8 @@ With `format=xml`, the answer is `<?xml ...?><OPENKAROTZ>` with the elements `VE
 | `lapinlibre/tag_action` (read) | `tag` (required) | A learned tag's action, for the page's tag editor. Never sends a stored password. | `return`, `tag`, `cmd` (`0` none, `3` a URL request, `5` one of the API's endpoints); for `5`: `endpoint` and `query`; for `3`: `url`, `user` and `password_set` (`1` when a password is stored) |
 | `lapinlibre/snapshot_delete` (change) | `filename` (required): a picture's name as `snapshot` gave it (`snapshot_<time>.jpg`) | Deletes that stored picture and its thumbnail. Any other name, or one not stored, is refused. | `return`, `filename` |
 | `lapinlibre/ssh` (read) | none | What the SSH section of the page shows. Never sends a key itself. | `return`, `enabled` (`1` when `/usr/karotz/.ssh/authorized_keys` has a key, as `/var/run/ssh/authorized_keys` shows it), `keys` (a list of `{"type", "comment", "fingerprint"}`), `host_keys` (a list of `{"type", "fingerprint"}` of the keys in `/usr/etc/conf/dropbear`, from their public lines in `/var/run/ssh/host_keys`), `hostname`, `ip`, `users` (`["root","karotz"]`), `telnet` |
+| `lapinlibre/settings` (read) | none | The settings the Settings section shows. Never sends a password or the token, only whether one is set. | `return`, `hostname`, `language`, `wifi_ssid`, `address_mode` (`dhcp` or `fixed`), `ip`, `netmask`, `gateway`, `dns`, `server`, `tts_server`, `asr_server`, `web_password`, `server_token`, `telnet` (each `1` when set or on), `pending` (`1` when settings wait for the next start), `last_apply` (`applied`, `failed`, `network reverted` or empty) |
+| `lapinlibre/settings_apply` (change) | Any of the keys of `lapinlibre.txt` in lower case: `wifi_ssid`, `wifi_password`, `ip`, `netmask`, `gateway`, `dns`, `hostname`, `language`, `server`, `tts_server`, `asr_server`, `server_token`, `web_password`, `telnet` (`yes` or `no`); `web_password_off` `1` removes the web password; `restart` `0` keeps the settings without a restart (default `1`). An empty value keeps the rabbit's. | Writes the values as `/usr/etc/conf/web/pending.txt` (mode 0600) after `applysettings.sh --check-pending` has checked them; a bad value is refused with the check's message and nothing is kept. Then restarts the rabbit 10 s later, unless `restart=0`. At the next start, `linuxrc` applies the file with `applysettings.sh --pending` and writes the outcome to `pending.result`. A new Wi-Fi network is tried for 2 minutes by `startup.sh`, which puts the old one back on failure. | `return`, `restart` |
 
 The fingerprints are SHA-256, in the form `SHA256:<base64>`.
 

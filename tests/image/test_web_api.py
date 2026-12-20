@@ -27,6 +27,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
@@ -42,12 +43,14 @@ LIBRARY = ROOT / "image/core/usr/share/lapinlibre/web.sh"
 LIBRARIES = sorted(LIBRARY.parent.glob("web*.sh"))
 READ_ONLY = ["status", "get_version", "get_free_space", "tools_log", "lapinlibre/status", "lapinlibre/logs",
              "lapinlibre/ssh", "lapinlibre/tag_action", "sound_list", "voice_list", "display_cache", "snapshot_list", "snapshot_get", "tools_ps",
-             "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list", "volume"]
+             "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list", "volume",
+             "lapinlibre/settings"]
 # The endpoints that drive the rabbit's daemons, and those that change something else.
 HARDWARE = ["leds", "ears", "ears_reset", "ears_random", "sleep", "wakeup", "sound", "sound_control", "tts",
             "snapshot", "snapshot_view", "rfid_start_record", "rfid_stop_record", "apps/moods", "apps/clock", "stories"]
 CHANGES = ["reboot", "ears_mode", "clear_cache", "clear_snapshots", "lapinlibre/snapshot_delete", "setclock", "rfid_rename", "rfid_delete",
-           "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz", "volume_set"]
+           "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz", "volume_set",
+           "lapinlibre/settings_apply"]
 CGIS = READ_ONLY + HARDWARE + CHANGES
 LISTENER = ROOT / "image/core/usr/scripts/tag_listener"
 # The tools the programs use, besides the stubs.
@@ -261,6 +264,8 @@ class Sandbox:
                 path.write_text(text.replace("#!/bin/sh\n", "#!/bin/sh\n" + count, 1), newline="\n")
         for src in [*LIBRARIES, LISTENER, *[WWW / "cgi-bin" / c for c in CGIS]]:
             sandbox_copy(src, sb / src.relative_to(ROOT / "image/core"), sb)
+        # The key's settings script, which the rabbit has as /karotz/scripts/applysettings.sh.
+        sandbox_copy(ROOT / "image/usbkey/applysettings.sh", sb / "karotz/scripts/applysettings.sh", sb)
         self.files()
 
     def write(self, rel, text, mode=None):
@@ -751,16 +756,16 @@ class EndpointTest(WebApiCase):
         page = (WWW / "index.html").read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(src|href)=\"(https?:)?//")
         # Stage 2's sections, each with its place for the result, and the endpoints they use.
-        for section in ("sleep", "led", "ears", "sound", "speech", "camera", "tags", "stick"):
+        for section in ("sleep", "led", "ears", "sound", "speech", "camera", "tags", "stick", "settings"):
             self.assertRegex(page, rf'<section id="{section}" class="card action-card">')
-        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 8)
+        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 9)
         self.assertIn('id="get-url-template"', page)
         for path in ("leds", "ears", "ears_reset", "ears_random", "ears_mode", "sleep", "wakeup", "sound", "sound_control",
                      "sound_list", "tts", "voice_list", "snapshot", "snapshot_view", "snapshot_list", "snapshot_get",
                      "clear_snapshots", "lapinlibre/snapshot_delete", "status", "rfid_start_record", "rfid_stop_record", "rfid_list_ext", "rfid_rename",
                      "rfid_delete", "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz",
                      "moods_list", "stories_list", "radios_list", "apps/moods", "apps/clock", "stories", "volume",
-                     "volume_set"):
+                     "volume_set", "lapinlibre/settings", "lapinlibre/settings_apply"):
             self.assertRegex(script, rf'"(cgi-bin/)?{path}[?"]')
         # A tag's rabbit actions offered by the page are exactly the ones the API allows.
         allowed = re.search(r'WEB_TAG_ENDPOINTS="([^"]*)"', LIBRARY.read_text(encoding="utf-8")).group(1).split()
@@ -820,6 +825,87 @@ class VolumeTest(WebApiCase):
     def test_works_while_asleep(self):
         self.json("sleep", method="POST")
         self.assertEqual(self.json("volume_set", query="level=20"), {"return": "0", "volume": "20"})
+
+
+class SettingsTest(WebApiCase):
+    """lapinlibre/settings and lapinlibre/settings_apply: the settings the page shows, and new ones
+    kept for the next start after the key's own checks."""
+
+    def pending(self):
+        path = self.sb / "usr/etc/conf/web/pending.txt"
+        return path.read_text() if path.exists() else None
+
+    def test_settings_show_no_secret(self):
+        self.box.write("usr/etc/conf/hostname", "kitchen\n")
+        self.box.write("usr/etc/conf/network.conf", 'IP="192.168.1.30"\nNETMASK="255.255.255.0"\nGATEWAY="192.168.1.1"\nDNS="$(x)"\n')
+        self.box.write("usr/etc/conf/voice.conf", "[tts]\nen=http://192.168.1.10:8081/en\n[asr]\nserver0=192.168.1.10\nport=8443\n")
+        self.box.write("usr/etc/conf/account.conf", "[account]\nid=lapinlibre\npwd=SECRET-TOKEN\n")
+        self.box.write("usr/etc/conf/server_token", "")
+        self.box.write("usr/etc/conf/telnet", "yes\n")
+        reply = self.json("lapinlibre/settings")
+        self.assertStrings(reply)
+        self.assertEqual(reply, {
+            "hostname": "kitchen", "language": "en-GB", "wifi_ssid": "home net", "address_mode": "fixed",
+            "ip": "192.168.1.30", "netmask": "255.255.255.0", "gateway": "192.168.1.1", "dns": "",
+            "server": "192.168.1.10", "tts_server": "http://192.168.1.10:8081", "asr_server": "192.168.1.10:8443",
+            "web_password": "1", "server_token": "1", "telnet": "1", "pending": "0", "last_apply": "", "return": "0"})
+        self.assertNotIn("SECRET", json.dumps(reply))
+
+    def test_settings_defaults(self):
+        (self.sb / "usr/etc/conf/web_password.hash").unlink()
+        reply = self.json("lapinlibre/settings")
+        self.assertEqual((reply["hostname"], reply["address_mode"], reply["web_password"], reply["server_token"],
+                          reply["telnet"]), ("lapinlibre", "dhcp", "0", "0", "0"))
+
+    def test_apply_keeps_a_checked_file_and_restarts(self):
+        reply = self.json("lapinlibre/settings_apply", method="POST",
+                          body="language=fr-FR&hostname=salon&server=192.168.1.20&server_token=ABCDE-FGHJK-LMNPQ")
+        self.assertEqual(reply, {"return": "0", "restart": "1"})
+        self.assertEqual(self.pending(), "HOSTNAME=salon\nLANGUAGE=fr-FR\nSERVER=192.168.1.20\nSERVER_TOKEN=ABCDE-FGHJK-LMNPQ\n")
+        self.assertEqual((self.sb / "usr/etc/conf/web/pending.txt").stat().st_mode & 0o777, 0o600)
+        for _ in range(50):
+            if "reboot -d 10" in self.box.actions_log():
+                break
+            time.sleep(0.1)
+        self.assertIn("reboot -d 10", self.box.actions_log())
+        # Nothing else changed now: the rabbit applies it at the next start.
+        self.assertIn("lang=en-GB", (self.sb / "usr/etc/conf/karotz.conf").read_text())
+        self.assertNotIn("ABCDE", "\n".join(self.box.syslog_lines()))
+        self.assertEqual(self.json("lapinlibre/settings")["pending"], "1")
+
+    def test_apply_without_restart(self):
+        reply = self.json("lapinlibre/settings_apply", method="POST", body="telnet=no&web_password_off=1&restart=0")
+        self.assertEqual(reply["restart"], "0")
+        self.assertEqual(self.pending(), "WEB_PASSWORD_OFF=yes\nTELNET=no\n")
+        time.sleep(0.3)
+        self.assertNotIn("reboot", self.box.actions_log())
+
+    def test_bad_values_keep_nothing(self):
+        for body, word in (("", "no setting"), ("hostname=My_Rabbit", "HOSTNAME must be"),
+                           ("wifi_ssid=net", "WIFI_SSID is set but WIFI_PASSWORD is empty"),
+                           ("wifi_ssid=net&wifi_password=short", "8 to 63"),
+                           ("server_token=a%20b", "SERVER_TOKEN must be"), ("telnet=maybe", "telnet"),
+                           ("web_password_off=1&web_password=abcdefgh1", "can't both be set"),
+                           ("hostname=a%0aSERVER_TOKEN=x", "control characters"), ("ip=10.0.0", "IP must be")):
+            with self.subTest(body):
+                self.assertError(self.json("lapinlibre/settings_apply", method="POST", body=body + "&restart=0"), word)
+                self.assertIsNone(self.pending())
+                self.assertFalse((self.sb / "usr/etc/conf/web/pending.txt.new").exists())
+        self.assertNotIn("reboot", self.box.actions_log())
+
+    def test_hostile_values_stay_data(self):
+        marker = self.sb / "pwned"
+        for value in ("$(touch {m})", "`touch {m}`", "x;touch {m}"):
+            v = urllib.parse.quote(value.format(m=marker))
+            self.json("lapinlibre/settings_apply", method="POST", body=f"server={v}&restart=0")
+            self.json("lapinlibre/settings_apply", method="POST", body=f"wifi_ssid={v}&wifi_password=password1&restart=0")
+        self.assertFalse(marker.exists())
+
+    def test_last_outcome(self):
+        self.box.write("usr/etc/conf/web/pending.result", "network reverted\n")
+        self.assertEqual(self.json("lapinlibre/settings")["last_apply"], "network reverted")
+        self.json("lapinlibre/settings_apply", method="POST", body="language=de-DE&restart=0")
+        self.assertEqual(self.json("lapinlibre/settings")["last_apply"], "")
 
 
 class CostTest(WebApiCase):

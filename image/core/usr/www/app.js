@@ -1045,6 +1045,205 @@
     },
   };
 
+  // --- settings ---
+
+  // The form's text fields, by the setting they change (lapinlibre/settings_apply's parameters,
+  // lapinlibre.txt's names in upper case).
+  const SETTING_FIELDS = {
+    wifi_ssid: "set-wifi-ssid", ip: "set-ip", netmask: "set-netmask", gateway: "set-gateway", dns: "set-dns",
+    hostname: "set-hostname", language: "set-language", server: "set-server", tts_server: "set-tts-server",
+    asr_server: "set-asr-server", telnet: "set-telnet",
+  };
+  const SECRET_FIELDS = { wifi_password: "set-wifi-password", server_token: "set-server-token", web_password: "set-web-password" };
+  const NETWORK = ["wifi_ssid", "ip", "netmask", "gateway", "dns"];
+
+  const settings = {
+    cardId: "settings",
+    current: null,
+
+    init() {
+      $("set-fixed").addEventListener("change", () => {
+        $("set-fixed-fields").hidden = !$("set-fixed").checked;
+        settings.mark();
+      });
+      $("settings-form").addEventListener("input", () => settings.mark());
+      $("settings-form").addEventListener("change", () => settings.mark());
+      $("settings-form").addEventListener("submit", (e) => e.preventDefault());
+      onClick("settings-apply", () => settings.apply("1"));
+      onClick("settings-save", () => settings.apply("0"));
+      onClick("settings-reset", () => settings.fill(settings.current));
+      onClick("settings-download", () => settings.download());
+      $("settings-file").addEventListener("change", () => settings.restore());
+    },
+
+    async refresh() {
+      let reply;
+      try {
+        reply = await api("lapinlibre/settings");
+      } catch (e) {
+        return;
+      }
+      if (problemOf(reply)) return;
+      settings.current = reply.data;
+      settings.fill(reply.data);
+    },
+
+    // The rabbit's values into the form; passwords and the token stay empty, with a hint.
+    fill(c) {
+      if (!c) return;
+      for (const [key, id] of Object.entries(SETTING_FIELDS)) $(id).value = key === "telnet" ? "" : (c[key] || "");
+      for (const id of Object.values(SECRET_FIELDS)) $(id).value = "";
+      $("set-fixed").checked = c.address_mode === "fixed";
+      $("set-fixed-fields").hidden = !$("set-fixed").checked;
+      $("set-web-password-off").checked = false;
+      $("set-server-token").placeholder = c.server_token === "1" ? "set: type a new one to change it" : "none";
+      $("set-web-password").placeholder = c.web_password === "1" ? "set: type a new one to change it" : "none";
+      $("set-telnet").options[0].text = "Unchanged (" + (c.telnet === "1" ? "on" : "off") + ")";
+      settings.renderState(c);
+      settings.mark();
+    },
+
+    renderState(c) {
+      const parts = [];
+      if (c.pending === "1") parts.push("New settings wait for the next start.");
+      if (c.last_apply === "applied") parts.push("The last settings from this page were applied.");
+      if (c.last_apply === "failed") parts.push("The last settings from this page failed at the start: see the system log.");
+      if (c.last_apply === "network reverted") {
+        parts.push("The last Wi-Fi settings gave no address, so the rabbit went back to the old ones.");
+      }
+      $("settings-state").textContent = parts.join(" ");
+      $("settings-state").hidden = !parts.length;
+    },
+
+    // What the form changes, as settings_apply's parameters.
+    changes() {
+      const c = settings.current || {};
+      const params = {};
+      const fixed = $("set-fixed").checked;
+      for (const [key, id] of Object.entries(SETTING_FIELDS)) {
+        const value = $(id).value.trim();
+        if (NETWORK.includes(key)) continue;
+        if (value && value !== (c[key] || "")) params[key] = value;
+      }
+      for (const [key, id] of Object.entries(SECRET_FIELDS)) {
+        if ($(id).value) params[key] = $(id).value;
+      }
+      // The network: all of it, with the Wi-Fi password, once anything in it changes.
+      const net = { wifi_ssid: $("set-wifi-ssid").value.trim() };
+      for (const key of ["ip", "netmask", "gateway", "dns"]) net[key] = fixed ? $(SETTING_FIELDS[key]).value.trim() : "";
+      const changed = NETWORK.some((k) => net[k] !== (k === "wifi_ssid" ? (c.wifi_ssid || "") : (c.address_mode === "fixed" ? c[k] || "" : "")));
+      if (changed || params.wifi_password) {
+        for (const key of NETWORK) if (net[key]) params[key] = net[key];
+        if (!params.wifi_ssid) params.wifi_ssid = c.wifi_ssid || "";
+      }
+      if ($("set-web-password-off").checked) params.web_password_off = "1";
+      return params;
+    },
+
+    // The changed fields get a coloured border.
+    mark() {
+      const params = settings.changes();
+      for (const [key, id] of Object.entries(Object.assign({}, SETTING_FIELDS, SECRET_FIELDS))) {
+        $(id).classList.toggle("changed", key in params);
+      }
+    },
+
+    apply(again) {
+      const card = $("settings");
+      const params = settings.changes();
+      if (!Object.keys(params).length) {
+        showResult(card, "Nothing to change.", "problem");
+        return;
+      }
+      if (params.wifi_ssid && !params.wifi_password) {
+        showResult(card, "Type the Wi-Fi password to change the network or the address.", "problem");
+        return;
+      }
+      if (params.ip && !$("set-netmask").value.trim()) params.netmask = "255.255.255.0";
+      params.restart = again;
+      const shown = Object.assign({}, params);
+      for (const key of Object.keys(SECRET_FIELDS)) if (shown[key]) shown[key] = "<password>";
+      act("settings", "lapinlibre/settings_apply", params, () => {
+        for (const id of Object.values(SECRET_FIELDS)) $(id).value = "";
+        settings.refresh();
+        if (again === "1") {
+          restart.waitBack($("settings-state"));
+          return "The settings are kept: the rabbit restarts now and applies them.";
+        }
+        return "The settings are kept: the rabbit applies them at its next start.";
+      }, shown);
+    },
+
+    // The settings as a lapinlibre.txt, without passwords or the token.
+    text() {
+      const c = settings.current || {};
+      const lines = ["# LapinLibre settings, saved from the web page of " + (c.hostname || "lapinlibre") +
+        " on " + new Date().toLocaleString() + ".",
+      "# No password or token is saved: fill in WIFI_PASSWORD, WEB_PASSWORD and SERVER_TOKEN if you need them.", ""];
+      const value = (k) => c[k] || "";
+      const fixed = c.address_mode === "fixed";
+      lines.push("WIFI_SSID=" + value("wifi_ssid"), "WIFI_PASSWORD=", "IP=" + (fixed ? value("ip") : ""),
+        "NETMASK=" + (fixed ? value("netmask") : ""), "GATEWAY=" + (fixed ? value("gateway") : ""),
+        "DNS=" + (fixed ? value("dns") : ""), "WEB_PASSWORD=", "TELNET=" + (c.telnet === "1" ? "yes" : "no"),
+        "SERVER=" + value("server"), "TTS_SERVER=" + value("tts_server"), "ASR_SERVER=" + value("asr_server"),
+        "SERVER_TOKEN=", "LANGUAGE=" + value("language"), "HOSTNAME=" + value("hostname"), "");
+      return lines.join("\n");
+    },
+
+    download() {
+      const blob = new Blob([settings.text()], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const name = "lapinlibre-" + ((settings.current && settings.current.hostname) || "lapinlibre") + ".txt";
+      const link = el("a", { href: url, download: name });
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+
+    // A lapinlibre.txt into the form (not applied): KEY=VALUE lines, # comments, optional quotes.
+    async restore() {
+      const input = $("settings-file");
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      const card = $("settings");
+      if (file.size > 16384) {
+        showResult(card, "That file is too big for a settings file.", "problem");
+        return;
+      }
+      const text = (await file.text()).replace(/^\uFEFF/, "");
+      const found = {};
+      for (let line of text.split(/\r?\n/)) {
+        line = line.trim();
+        if (!line || line[0] === "#" || line.indexOf("=") < 0) continue;
+        const key = line.slice(0, line.indexOf("=")).trim().toLowerCase();
+        let value = line.slice(line.indexOf("=") + 1).trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1");
+        if (/[\x00-\x1f]/.test(value)) value = "";
+        found[key] = value;
+      }
+      let used = 0;
+      for (const [key, id] of Object.entries(Object.assign({}, SETTING_FIELDS, SECRET_FIELDS))) {
+        if (!(key in found)) continue;
+        if (key === "telnet" && found.telnet !== "yes" && found.telnet !== "no") continue;
+        if (found[key] || key in SECRET_FIELDS) {
+          $(id).value = found[key];
+          used++;
+        }
+      }
+      if (found.ip) {
+        $("set-fixed").checked = true;
+        $("set-fixed-fields").hidden = false;
+      } else if ("ip" in found && found.wifi_ssid) {
+        $("set-fixed").checked = false;
+        $("set-fixed-fields").hidden = true;
+      }
+      settings.mark();
+      showResult(card, used ? "The file filled in the form: check it, then apply." : "No setting found in that file.",
+        used ? "" : "problem");
+    },
+  };
+
   // --- SSH help ---
 
   const ssh = {
@@ -1151,8 +1350,16 @@
         restart.reset();
         return;
       }
+      await restart.waitBack(state);
+      restart.reset();
+    },
+
+    // After a restart was asked for (it goes down about 10 s after answering): waits for the rabbit
+    // to answer again, five minutes at most, telling how it goes in `state`, then reloads the page's
+    // data.
+    async waitBack(state) {
       state.textContent = "The rabbit is restarting…";
-      // It goes down about 10 s after answering; then wait for it to answer again.
+      state.hidden = false;
       const started = Date.now();
       await new Promise((resolve) => setTimeout(resolve, 20000));
       for (;;) {
@@ -1166,19 +1373,17 @@
         if (back) break;
         if (Date.now() - started > 300000) {
           state.textContent = "The rabbit hasn't answered for five minutes. Check its nose light and its network.";
-          restart.reset();
           return;
         }
         state.textContent = "The rabbit is restarting… (" + Math.round((Date.now() - started) / 1000) + " s)";
         await new Promise((resolve) => setTimeout(resolve, 5000));
       }
       state.textContent = "The rabbit is back.";
-      restart.reset();
       refreshAll();
     },
   };
 
-  const SECTIONS = [status, sleep, led, ears, sound, speech, camera, tags, stick, logs, ssh, restart];
+  const SECTIONS = [status, sleep, led, ears, sound, speech, camera, tags, stick, logs, ssh, settings, restart];
 
   // The sections' own lists, each loaded the first time its section comes into view (or all at
   // once, side by side, where the browser can't tell), so opening the page asks the rabbit only

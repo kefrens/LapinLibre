@@ -41,6 +41,8 @@ You can leave the key in the rabbit. At the next start, the install sees that th
 
 The install applies the settings and the rabbit starts as usual. Nothing is written to the flash.
 
+The web page's **Settings** section changes the same settings without the key. See [web-api.md](web-api.md#change-the-rabbits-settings-from-the-page).
+
 ### Install the same build again
 
 1. Connect to the rabbit with SSH: `ssh karotz@lapinlibre.local`.

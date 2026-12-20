@@ -513,3 +513,29 @@ textarea {
 #stick h3 {
   margin: 12px 0 4px;
 }
+
+#settings form {
+  margin: 0;
+}
+
+#settings h3 {
+  margin: 18px 0 8px;
+}
+
+#settings details {
+  margin-bottom: 10px;
+}
+
+#settings summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+#settings input.changed,
+#settings select.changed {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}

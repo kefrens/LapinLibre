@@ -342,6 +342,101 @@
       <div id="ssh-body"></div>
     </section>
 
+    <section id="settings" class="card action-card">
+      <div class="title-row">
+        <h2>Settings</h2>
+      </div>
+      <p id="settings-state" class="note" aria-live="polite"></p>
+      <form id="settings-form" autocomplete="off">
+        <h3>Wi-Fi and address</h3>
+        <div class="controls">
+          <label class="grow">Wi-Fi network (2.4 GHz)
+            <input id="set-wifi-ssid" type="text" maxlength="32">
+          </label>
+          <label class="grow">Wi-Fi password
+            <input id="set-wifi-password" type="password" maxlength="63" autocomplete="new-password">
+          </label>
+        </div>
+        <div class="controls">
+          <label class="check"><input id="set-fixed" type="checkbox"> Fixed address</label>
+        </div>
+        <div id="set-fixed-fields" class="controls" hidden>
+          <label>Address <input id="set-ip" type="text" inputmode="decimal" placeholder="192.168.1.10"></label>
+          <label>Netmask <input id="set-netmask" type="text" inputmode="decimal" placeholder="255.255.255.0"></label>
+          <label>Gateway <input id="set-gateway" type="text" inputmode="decimal" placeholder="192.168.1.1"></label>
+          <label>DNS <input id="set-dns" type="text" inputmode="decimal" placeholder="192.168.1.1"></label>
+        </div>
+        <p class="note">To change the network or the address, type the Wi-Fi password again. If the rabbit gets no address with the new settings within 2 minutes, it goes back to the old ones and restarts.</p>
+        <h3>Rabbit</h3>
+        <div class="controls">
+          <label class="grow">Name (answers to &lt;name&gt;.local)
+            <input id="set-hostname" type="text" maxlength="63" pattern="[a-z0-9-]*">
+          </label>
+          <label>Language
+            <select id="set-language">
+              <option value="">Unchanged</option>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (UK)</option>
+              <option value="fr-FR">Français</option>
+              <option value="de-DE">Deutsch</option>
+              <option value="es-ES">Español</option>
+              <option value="it-IT">Italiano</option>
+              <option value="nl-NL">Nederlands</option>
+              <option value="pt-PT">Português</option>
+            </select>
+          </label>
+        </div>
+        <h3>App server on your computer</h3>
+        <div class="controls">
+          <label class="grow">Address
+            <input id="set-server" type="text" placeholder="192.168.1.20">
+          </label>
+          <label class="grow">Token
+            <input id="set-server-token" type="password" maxlength="64" autocomplete="new-password">
+          </label>
+        </div>
+        <details>
+          <summary>Speech servers elsewhere</summary>
+          <div class="controls">
+            <label class="grow">Speech server URL
+              <input id="set-tts-server" type="url" placeholder="http://192.168.1.20:8081">
+            </label>
+            <label class="grow">Speech recognition (host:port)
+              <input id="set-asr-server" type="text" placeholder="192.168.1.20:8443">
+            </label>
+          </div>
+        </details>
+        <h3>Security</h3>
+        <div class="controls">
+          <label class="grow">New web password
+            <input id="set-web-password" type="password" maxlength="64" autocomplete="new-password">
+          </label>
+          <label class="check"><input id="set-web-password-off" type="checkbox"> Remove the web password</label>
+          <label>Telnet (tests only)
+            <select id="set-telnet">
+              <option value="">Unchanged</option>
+              <option value="no">Off</option>
+              <option value="yes">On</option>
+            </select>
+          </label>
+        </div>
+        <div class="controls">
+          <button type="button" id="settings-apply">Apply and restart</button>
+          <button type="button" id="settings-save">Save for the next start</button>
+          <button type="button" id="settings-reset">Undo my changes</button>
+        </div>
+      </form>
+      <h3>Backup</h3>
+      <div class="controls">
+        <button type="button" id="settings-download">Download the settings</button>
+        <label class="grow">Restore from a file
+          <input id="settings-file" type="file" accept=".txt,text/plain">
+        </label>
+      </div>
+      <p class="note">The file has the form of the USB key's <code>lapinlibre.txt</code>, without any password or token. A file you restore fills in the form above: check it, then apply.</p>
+      <p class="result" aria-live="polite"></p>
+    </section>
+
     <section id="restart" class="card">
       <div class="title-row">
         <h2>Restart</h2>

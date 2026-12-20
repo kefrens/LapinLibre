@@ -1,0 +1,74 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# lapinlibre/settings (read-only): what the web page's Settings section shows: the rabbit's name and
+# language, its Wi-Fi network and address settings, its app server, speech and speech-recognition
+# servers, and whether a web password, a server token and telnet are set. Never a password, the
+# token or the Wi-Fi password: wpa.conf and account.conf are root's, and the page only learns that
+# a token is set (the install's marker server_token). Also whether settings wait for the next start
+# (settings_apply) and how the last ones went (linuxrc and startup.sh write pending.result).
+. /usr/share/lapinlibre/web.sh
+web_begin read
+CONF=/usr/etc/conf
+
+first_line $CONF/hostname
+hostname=${FL:-lapinlibre}
+ini_get $CONF/karotz.conf karotz lang
+language=$IV
+ini_get $CONF/karotz.conf karotz ip_server
+server=$IV
+ini_get $CONF/voice.conf tts en
+tts_server=${IV%/en}
+ini_get $CONF/voice.conf asr server0
+asr_host=$IV
+ini_get $CONF/voice.conf asr port
+asr_server=$asr_host${asr_host:+${IV:+:$IV}}
+
+# network.conf: shell assignments with quoted values, read as text and never run.
+ip="" netmask="" gateway="" dns=""
+if [ -r $CONF/network.conf ]; then
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        _l=${_l%"$CR"}
+        _v=${_l#*=}
+        _v=${_v#\"}
+        _v=${_v%\"}
+        case $_v in *[!0-9.]*) _v="" ;; esac
+        case $_l in
+        IP=*) ip=$_v ;;
+        NETMASK=*) netmask=$_v ;;
+        GATEWAY=*) gateway=$_v ;;
+        DNS=*) dns=$_v ;;
+        esac
+    done < $CONF/network.conf
+fi
+_s=$(timeout 5 iwgetid -r wlan0 2> /dev/null)
+wifi_ssid=${_s%%"$NL"*}
+
+flag() { if [ -e "$1" ]; then F=1; else F=0; fi; }
+flag $CONF/web_password.hash; web_password=$F
+[ -e $CONF/web_password ] && web_password=1
+flag $CONF/server_token; server_token=$F
+telnet=0
+first_line $CONF/telnet && [ "$FL" = yes ] && telnet=1
+flag "$WEB_DATA/pending.txt"; pending=$F
+first_line "$WEB_DATA/pending.result"
+case $FL in applied | failed | "network reverted") last=$FL ;; *) last="" ;; esac
+
+jo_begin
+jo_str hostname "$hostname"
+jo_str language "$language"
+jo_str wifi_ssid "$wifi_ssid"
+if [ -n "$ip" ]; then jo_str address_mode fixed; else jo_str address_mode dhcp; fi
+jo_str ip "$ip"
+jo_str netmask "$netmask"
+jo_str gateway "$gateway"
+jo_str dns "$dns"
+jo_str server "$server"
+jo_str tts_server "$tts_server"
+jo_str asr_server "$asr_server"
+jo_str web_password "$web_password"
+jo_str server_token "$server_token"
+jo_str telnet "$telnet"
+jo_str pending "$pending"
+jo_str last_apply "$last"
+jo_str return 0
+reply_json "{$JO}"

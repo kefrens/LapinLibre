@@ -80,6 +80,24 @@ mount -a
 syslogd
 log "[START] LapinLibre $(cat /karotz/etc/lapinlibre-build 2> /dev/null)"
 
+# --- the settings the web page saved (cgi-bin/lapinlibre/settings_apply), applied once as root ---
+# The file is moved first, so settings that fail are not tried at every boot. The outcome is kept
+# for the page (pending.result). The name may have changed.
+PENDING=/usr/etc/conf/web/pending.txt
+if [ -f $PENDING ]; then
+    mv -f $PENDING $PENDING.applying
+    if /bin/bash /karotz/scripts/applysettings.sh --pending $PENDING.applying > /dev/null 2>&1; then
+        echo "applied" > /usr/etc/conf/web/pending.result
+        log "[START] the web page's settings are applied"
+    else
+        echo "failed" > /usr/etc/conf/web/pending.result
+        log "[START] the web page's settings failed (see the system log)"
+    fi
+    rm -f $PENDING.applying
+    name=$(cat /usr/etc/conf/hostname 2> /dev/null)
+    hostname "${name:-lapinlibre}"
+fi
+
 # --- the USB key's install, when the key has one (it may flash and reboot) ---
 if [ -e /mnt/usbkey/autorun ]; then
     log "[START] running /mnt/usbkey/autorun"
