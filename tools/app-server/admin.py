@@ -6,7 +6,8 @@ included, learned from the rabbit's nose), the schedules, the language and the t
 settings file, tries the voice on the rabbit, plays back the last recognition, and shows or renews
 the token. Only the standard library.
 
-Who may use it: this computer (a loopback address), or a client that gives the token (the same
+Who may use it: this computer (a loopback address, asked for as localhost or a loopback address,
+so that a site renamed to 127.0.0.1 can't use it), or a client that gives the token (the same
 header, bearer or query forms as the rest of the HTTP port). The rabbit's own address is not
 enough. Without a token, other computers are refused: set one to open the console to them.
 A change (POST) must be JSON (Content-Type application/json), and an Origin header, when the
@@ -162,7 +163,7 @@ class Admin:
     def allowed(self, address, headers, query):
         """A loopback client, or the token given (never the rabbit's address alone)."""
         try:
-            if ipaddress.ip_address(address.split("%")[0]).is_loopback:
+            if ipaddress.ip_address(address.split("%")[0]).is_loopback and self.loopback_host(headers):
                 return True
         except ValueError:
             pass
@@ -175,6 +176,22 @@ class Admin:
             given.append(auth[7:].strip())
         given += urllib.parse.parse_qs(query).get("token", [])
         return any(hmac.compare_digest(g.encode(), token.encode()) for g in given if g)
+
+    @staticmethod
+    def loopback_host(headers):
+        """The Host a loopback client asked for names this computer (localhost or a loopback address).
+        Without this, a web page whose name is made to point at 127.0.0.1 (DNS rebinding) would be
+        a loopback client of its own origin, and could read the settings or change them."""
+        host = headers.get("Host")
+        if host is None:
+            return True
+        name = urllib.parse.urlsplit("//" + host).hostname or ""
+        if name == "localhost" or name.endswith(".localhost"):
+            return True
+        try:
+            return ipaddress.ip_address(name).is_loopback
+        except ValueError:
+            return False
 
     @staticmethod
     def same_origin(headers):

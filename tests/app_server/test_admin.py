@@ -350,6 +350,14 @@ class AccessRuleTest(unittest.TestCase):
         self.assertFalse(a.allowed("192.168.1.9", {}, ""))
         self.assertFalse(a.allowed("192.168.1.9", {"X-LapinLibre-Token": "anything"}, ""))
 
+    def test_loopback_only_by_this_computers_name(self):
+        # DNS rebinding: a site's name pointed at 127.0.0.1 is still that site.
+        a, _ = self.make({})
+        for host in ("localhost:8080", "127.0.0.1:8080", "[::1]:8080", "app.localhost"):
+            self.assertTrue(a.allowed("127.0.0.1", {"Host": host}, ""), host)
+        for host in ("evil.example:8080", "192.168.1.9:8080", "localhost.evil.example"):
+            self.assertFalse(a.allowed("127.0.0.1", {"Host": host}, ""), host)
+
     def test_with_a_token(self):
         a, access = self.make({"token": TOKEN})
         access.rabbits = {"192.168.1.42"}
