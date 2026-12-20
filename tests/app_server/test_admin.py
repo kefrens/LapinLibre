@@ -267,6 +267,71 @@ class AdminTest(unittest.TestCase):
         self.assertEqual(self.call("/admin/api/nothing")[0], 404)
 
 
+class UpdatesTest(unittest.TestCase):
+    """--updates DIR: the offered build's list and files on the HTTP port, behind the token."""
+
+    def setUp(self):
+        import updates
+        self.tmp = Path(tempfile.mkdtemp())
+        key = self.tmp / "usbkey"
+        (key / "sound").mkdir(parents=True)
+        (key / "build_id").write_text("0123456789abcdef\n")
+        (key / "install.conf").write_text("BUILD_ID=0123456789abcdef\nBUILD_VERSION=v0.3.0\n")
+        (key / "zImage").write_bytes(b"k" * 1000)
+        (key / "sound/ok.mp3").write_bytes(b"ID3")
+        (key / "lapinlibre.txt").write_text("WIFI_PASSWORD=secret\n")
+        (key / "install-log.txt").write_text("old log\n")
+        self.updates = updates.Updates(key)
+        apps = app_server.Apps(SERVER_DIR / "example-apps", None)
+        self.access = app_server.Access(apps)
+
+        class Handler(app_server.HttpHandler):
+            pass
+        Handler.apps, Handler.access, Handler.updates = apps, self.access, self.updates
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def get(self, path, headers=None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.base + path, headers=headers or {}), timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_list_and_files(self):
+        status, body = self.get("/updates/latest.json")
+        m = json.loads(body)
+        self.assertEqual((m["build_id"], m["version"], [f["name"] for f in m["files"]]),
+                         ("0123456789abcdef", "v0.3.0", ["build_id", "install.conf", "sound/ok.mp3", "zImage"]))
+        self.assertEqual(m["size"], sum(f["size"] for f in m["files"]))
+        status, text = self.get("/updates/latest.txt")
+        lines = text.decode().splitlines()
+        self.assertEqual(lines[:2], ["build_id 0123456789abcdef", "version v0.3.0"])
+        self.assertRegex(lines[-1], r"^file [0-9a-f]{32} 1000 zImage$")
+        self.assertEqual(self.get("/updates/files/zImage"), (200, b"k" * 1000))
+        self.assertEqual(self.get("/updates/files/sound/ok.mp3"), (200, b"ID3"))
+        for name in ("lapinlibre.txt", "install-log.txt", "../usbkey/zImage", "nothing"):
+            self.assertEqual(self.get("/updates/files/" + name)[0], 404, name)
+
+    def test_behind_the_token(self):
+        self.access.apps.settings = {"token": TOKEN}
+        self.assertEqual(self.get("/updates/latest.txt")[0], 401)
+        self.assertEqual(self.get("/updates/latest.txt", {"X-LapinLibre-Token": TOKEN})[0], 200)
+        self.access.rabbits = {"127.0.0.1"}
+        self.assertEqual(self.get("/updates/files/zImage")[0], 200)
+
+    def test_no_build(self):
+        (self.tmp / "usbkey/build_id").unlink()
+        self.assertEqual(self.get("/updates/latest.json")[0], 404)
+        self.assertIsNone(admin.Admin(None, self.access.apps, self.access, updates=self.updates).update_view())
+
+
 class AccessRuleTest(unittest.TestCase):
     """Admin.allowed: loopback, or the token; never the rabbit's address alone."""
 

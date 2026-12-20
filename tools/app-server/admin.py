@@ -146,12 +146,13 @@ def write_atomically(path, data):
 class Admin:
     """The console for one server: its platform, applications, access rule and files."""
 
-    def __init__(self, platform, apps, access, uploads=None, log=print, make_token=None):
+    def __init__(self, platform, apps, access, uploads=None, log=print, make_token=None, updates=None):
         self.platform, self.apps, self.access = platform, apps, access
         self.uploads = Path(uploads) if uploads else None
         self.log = log
         self.make_token = make_token
         self.bridge = assistant.Bridge(apps)
+        self.updates = updates
 
     # ---- who may ----
 
@@ -287,6 +288,7 @@ class Admin:
                          "playsounds": s.get("playsounds", True), "schedules": s.get("schedules", []),
                          "wakeup": s.get("wakeup", [])},
             "assistant": self.assistant_view(),
+            "update": self.update_view(),
             "settings_file": str(self.apps.settings_path or ""),
             "token": self.access.token() or "",
             "asr_last": bool(self.uploads and (self.uploads / "asr-last.wav").is_file()),
@@ -395,6 +397,11 @@ class Admin:
                     p.command("release", [])
                 except (ValueError, RuntimeError, ConnectionError, OSError):
                     pass
+
+    def update_view(self):
+        """The build offered to the rabbit: its id, version and size, or None."""
+        m = self.updates.manifest() if self.updates is not None else None
+        return {k: m[k] for k in ("build_id", "version", "size")} if m else None
 
     def assistant_view(self):
         """The assistant's settings without its API key (only whether one is set), and the tools."""

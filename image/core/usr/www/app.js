@@ -404,6 +404,50 @@
     },
   };
 
+  // An update from the app server (lapinlibre/update, update_start), downloaded by the rabbit.
+  const update = {
+    cardId: "update",
+    current: null,
+    timer: null,
+
+    init() {
+      onClick("update-check", () => update.refresh());
+      onClick("update-go", () => update.go());
+    },
+
+    async refresh() {
+      let reply;
+      try {
+        reply = await api("lapinlibre/update");
+      } catch (e) {
+        return;
+      }
+      if (problemOf(reply)) return;
+      const u = reply.data;
+      update.current = u;
+      const mb = (bytes) => (Number(bytes) / 1048576).toFixed(1) + " MB";
+      const parts = ["Installed: " + (u.installed_version || "?") + " (" + (u.installed_id || "no id") + ")."];
+      if (!u.server) parts.push("No app server is set (Settings, Server).");
+      else if (!u.offered_id) parts.push("The app server offers no build.");
+      else if (u.available === "1") parts.push("Offered: " + (u.offered_version || "?") + " (" + u.offered_id + "), " + mb(u.offered_size) + ".");
+      else parts.push("The app server offers this same build.");
+      if (u.usb !== "1") parts.push("No USB key.");
+      else if (u.usb_free_kb) parts.push("USB key: " + mb(Number(u.usb_free_kb) * 1024) + " free.");
+      if (u.state) parts.push("Update: " + u.state + ".");
+      $("update-state").textContent = parts.join(" ");
+      const busy = /^(waiting|checking|downloading|restarting)/.test(u.state || "");
+      $("update-go").hidden = u.available !== "1" || busy;
+      clearTimeout(update.timer);
+      if (busy) update.timer = setTimeout(() => update.refresh(), 5000);
+    },
+
+    go() {
+      const u = update.current;
+      if (!u || u.available !== "1") return;
+      act("update", "lapinlibre/update_start", { build_id: u.offered_id }, "Asked: the download starts within a minute.").then(() => update.refresh());
+    },
+  };
+
   // The swatches' colours (the LED shows red, green and blue light mixed). A swatch only fills in the
   // colour; "Set the LED" sends it.
   const SWATCHES = [["Red", "#ff0000"], ["Orange", "#ff8800"], ["Yellow", "#ffff00"], ["Green", "#00ff00"],
@@ -1441,7 +1485,7 @@
     },
   };
 
-  const SECTIONS = [status, sleep, clock, led, ears, sound, speech, camera, tags, stick, logs, ssh, settings, restart];
+  const SECTIONS = [status, sleep, clock, led, ears, sound, speech, camera, tags, stick, logs, ssh, settings, update, restart];
 
   // The sections' own lists, each loaded the first time its section comes into view (or all at
   // once, side by side, where the browser can't tell), so opening the page asks the rabbit only

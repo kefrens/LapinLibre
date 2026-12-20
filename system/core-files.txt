@@ -1305,6 +1305,7 @@ rootfs:karotz/scripts/inetd.sh f 0755 0:0 core
 rootfs:karotz/scripts/web-files.sh f 0755 0:0 core  # the web user's folders and locks, for inetd.sh and S40lapinlibre
 rootfs:karotz/scripts/applysettings.sh f 0755 0:0 generated  # the key's image/usbkey/applysettings.sh: linuxrc applies the web page's settings with it, settings_apply checks them
 rootfs:karotz/scripts/clock_tick.sh f 0755 0:0 core  # the rabbit's own wake-up and sleep times, run by cron every minute
+rootfs:karotz/scripts/update_tick.sh f 0755 0:0 core  # an update asked for on the web page: downloads it to the USB key, then restarts into its install
 rootfs:lib/firmware/rt73.bin f 0644 0:0 generated  # the Wi-Fi's firmware, linux-firmware 20260916
 rootfs:lib/firmware/LICENCE.ralink-firmware.txt f 0644 0:0 generated  # its licence, which must travel with it
 
@@ -1379,6 +1380,8 @@ usr:www/cgi-bin/lapinlibre/settings f 0755 0:0 core
 usr:www/cgi-bin/lapinlibre/settings_apply f 0755 0:0 core
 usr:www/cgi-bin/lapinlibre/clock f 0755 0:0 core
 usr:www/cgi-bin/lapinlibre/clock_set f 0755 0:0 core
+usr:www/cgi-bin/lapinlibre/update f 0755 0:0 core
+usr:www/cgi-bin/lapinlibre/update_start f 0755 0:0 core
 usr:share/lapinlibre d 0755 0:0
 usr:share/lapinlibre/web.sh f 0644 0:0 core  # the web API's request checks, parameters and replies; outside the web root, so never run by httpd
 usr:share/lapinlibre/web-extra.sh f 0644 0:0 core  # the web API's less common helpers (encoded parameters, JSON escaping, URL checks), read by web.sh when needed

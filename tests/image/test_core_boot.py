@@ -527,6 +527,95 @@ class ClockTickTest(unittest.TestCase):
         self.assertIn("chgrp web /etc/TZ && chmod 664 /etc/TZ", text)
 
 
+class UpdateTickTest(unittest.TestCase):
+    """update_tick.sh: an update asked for on the web page, downloaded to the USB key from a stand-in
+    server (curl serves files from a folder), checked, put in place, then a restart."""
+
+    FILES = {"build_id": b"0123456789abcdef\n", "install.conf": b"BUILD_ID=0123456789abcdef\n", "zImage": b"kernel" * 100,
+             "sound/ok.mp3": b"ID3 sound"}
+
+    def setUp(self):
+        import hashlib
+        self.tmp = tempfile.TemporaryDirectory()
+        sb = self.sb = Path(self.tmp.name)
+        for d in ("usr/etc/conf/web", "mnt/usbkey", "var/run", "tmp", "proc", "served/updates/files/sound"):
+            (sb / d).mkdir(parents=True)
+        (sb / "proc/mounts").write_text(f"/dev/uba1 {sb}/mnt/usbkey vfat rw 0 0\n")
+        (sb / "mnt/usbkey/lapinlibre.txt").write_text("WIFI_SSID=home\n")
+        (sb / "mnt/usbkey/zImage").write_bytes(b"old kernel")
+        lines = ["build_id 0123456789abcdef", "version v0.3.0", f"size {sum(len(v) for v in self.FILES.values())}"]
+        for name, data in self.FILES.items():
+            (sb / "served/updates/files" / name).write_bytes(data)
+            lines.append(f"file {hashlib.md5(data).hexdigest()} {len(data)} {name}")
+        lines.append("file 00 1 lapinlibre.txt")
+        (sb / "served/updates/latest.txt").write_text("\n".join(lines) + "\n")
+        self.log = sb / "actions.log"
+        stub(sb / "bin/logger", f'shift 2; echo "log $*" >> {self.log}')
+        stub(sb / "bin/reboot", f'echo reboot >> {self.log}')
+        stub(sb / "bin/df", 'echo "Filesystem 1K-blocks Used Available Use% Mounted on"; echo "/dev/uba1 8000000 1000 7999000 1% /mnt/usbkey"')
+        stub(sb / "bin/curl", f'out="" url="" prev=""\nfor a; do [ "$prev" = -o ] && out=$a; prev=$a; url=$a; done\n'
+                              f'echo "curl $*" >> {self.log}\n'
+                              f'f={sb}/served/${{url#http://192.168.1.10:8080/}}\n[ -f "$f" ] || exit 22\ncat "$f" > "$out"')
+        self.script = sandboxed("update_tick.sh", sb, ("/usr/etc/conf", "/mnt/usbkey", "/var/run", "/tmp/update-list.txt", "/proc/mounts"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tick(self):
+        subprocess.run(["sh", "-c", f"PATH={self.sb}/bin:$PATH\n" + self.script], capture_output=True, timeout=60)
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def request(self, build_id="0123456789abcdef"):
+        (self.sb / "usr/etc/conf/web/update.request").write_text(f"url=http://192.168.1.10:8080\nbuild_id={build_id}\n")
+
+    def state(self):
+        return (self.sb / "usr/etc/conf/web/update.state").read_text().strip()
+
+    def test_nothing_asked(self):
+        self.assertEqual(self.tick(), [])
+
+    def test_download_check_and_restart(self):
+        self.request()
+        actions = self.tick()
+        self.assertEqual(actions[-1], "reboot")
+        self.assertEqual(self.state(), "restarting")
+        for name, data in self.FILES.items():
+            self.assertEqual((self.sb / "mnt/usbkey" / name).read_bytes(), data, name)
+        self.assertEqual((self.sb / "mnt/usbkey/lapinlibre.txt").read_text(), "WIFI_SSID=home\n")
+        self.assertFalse((self.sb / "mnt/usbkey/.lapinlibre-update").exists())
+        self.assertFalse((self.sb / "usr/etc/conf/web/update.request").exists())
+        self.assertNotIn("lapinlibre.txt", "\n".join(a for a in actions if a.startswith("curl")))
+
+    def test_token_is_sent(self):
+        (self.sb / "usr/etc/conf/server_token").write_text("")
+        (self.sb / "usr/etc/conf/account.conf").write_text("[account]\nid=lapinlibre\npwd=ABCDE-FGHJK\n")
+        self.request()
+        self.assertIn("X-LapinLibre-Token: ABCDE-FGHJK", "\n".join(self.tick()))
+
+    def test_damaged_file_leaves_the_key_as_it_was(self):
+        (self.sb / "served/updates/files/zImage").write_bytes(b"tampered")
+        self.request()
+        actions = self.tick()
+        self.assertNotIn("reboot", actions)
+        self.assertEqual(self.state(), "failed: zImage is damaged (MD5)")
+        self.assertEqual((self.sb / "mnt/usbkey/zImage").read_bytes(), b"old kernel")
+        self.assertFalse((self.sb / "mnt/usbkey/build_id").exists())
+        self.assertFalse((self.sb / "mnt/usbkey/.lapinlibre-update").exists())
+
+    def test_other_build_or_no_key(self):
+        self.request("ffffffffffffffff")
+        self.tick()
+        self.assertIn("another build", self.state())
+        (self.sb / "proc/mounts").write_text("rootfs / rootfs rw 0 0\n")
+        self.request()
+        self.tick()
+        self.assertEqual(self.state(), "failed: no USB key")
+
+    def test_startup_schedules_the_tick(self):
+        text = (ROOT / "image/core/rootfs/karotz/scripts/startup.sh").read_text()
+        self.assertIn('echo "* * * * * /karotz/scripts/update_tick.sh" >> /usr/spool/cron/crontabs/root', text)
+
+
 BUTTON = "/com/mindscape/karotz/Button"
 KAROTZ = "com.mindscape.karotz.KarotzInterface"
 WATCHER = ROOT / "image/core/usr/scripts/dbus_watcher"

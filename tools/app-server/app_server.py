@@ -51,6 +51,7 @@ import io
 import json
 import re
 import secrets
+import shutil
 import socket
 import socketserver
 import struct
@@ -455,6 +456,7 @@ class HttpHandler(BaseHTTPRequestHandler):
     rest = None                 # rest_api.RestApi: /api/karotz/<action>
     access = None               # Access: with a token, who may use this port
     admin = None                # admin.Admin: the console at /admin, with its own access rule
+    updates = None              # updates.Updates: the build offered to the rabbit (--updates)
 
     def refused(self, query):
         """With a token, a client that isn't the rabbit and gives no token gets 401."""
@@ -489,6 +491,9 @@ class HttpHandler(BaseHTTPRequestHandler):
         if path == "/text":
             self.reply(200, "hello from the app server")
             return
+        if path.startswith("/updates/"):
+            self.send_update(path[len("/updates/"):])
+            return
         if path == "/log":
             params = urllib.parse.parse_qs(query)
             APP_REPORTS.add(" ".join(params.get("msg", ["(no msg)"])))
@@ -507,6 +512,30 @@ class HttpHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def send_update(self, name):
+        """The offered build's list (latest.json) or one of its files (files/<name>)."""
+        manifest = self.updates.manifest() if self.updates is not None else None
+        if manifest is None:
+            self.reply(404, "no build offered (app_server.py --updates DIR)\n")
+            return
+        if name == "latest.json":
+            self.reply(200, json.dumps(manifest), "application/json")
+            return
+        if name == "latest.txt":
+            self.reply(200, self.updates.text())
+            return
+        target = self.updates.path(name[len("files/"):]) if name.startswith("files/") else None
+        if target is None:
+            self.send_error(404)
+            return
+        log(f"updates: sending {target.name} to {self.client_address[0]}")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(target.stat().st_size))
+        self.end_headers()
+        with open(target, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 256 * 1024)
 
     def do_POST(self):
         path, _, query = self.path.partition("?")
@@ -951,6 +980,8 @@ def main():
                    help="encode/decode with the protobuf package or the protoc command (default: the package if installed)")
     p.add_argument("--protoc", default="protoc", help="the protoc command, when that is the codec")
     p.add_argument("--proto", default=str(DEFAULT_PROTO))
+    p.add_argument("--updates", metavar="DIR",
+                   help="offer the build in DIR (a USB key's folder from build.sh) to the rabbit's page")
     p.add_argument("--make-token", action="store_true",
                    help='print a new random token for the settings\' "token" (and SERVER_TOKEN= on the rabbit), then stop')
     a = p.parse_args()
@@ -978,8 +1009,15 @@ def main():
     HttpHandler.access = access
     HttpHandler.uploads = Path(a.uploads)
     HttpHandler.uploads.mkdir(parents=True, exist_ok=True)
+    if a.updates:
+        import updates
+        HttpHandler.updates = updates.Updates(a.updates)
+        offered = HttpHandler.updates.manifest()
+        log(f"updates: offering {offered['build_id']} ({offered['version']})" if offered
+            else f"updates: {a.updates} has no build_id yet")
     import admin
-    HttpHandler.admin = admin.Admin(platform, apps, access, uploads=a.uploads, log=log, make_token=make_token)
+    HttpHandler.admin = admin.Admin(platform, apps, access, uploads=a.uploads, log=log, make_token=make_token,
+                                    updates=HttpHandler.updates)
     httpd = ThreadingHTTPServer((a.listen, a.http_port), HttpHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 

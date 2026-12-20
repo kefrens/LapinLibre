@@ -128,6 +128,9 @@ mkdir -p /usr/spool/cron/crontabs
 # The rabbit's own wake-up and sleep times (the web page's Clock): checked every minute.
 grep -q clock_tick.sh /usr/spool/cron/crontabs/root ||
     echo "* * * * * /karotz/scripts/clock_tick.sh" >> /usr/spool/cron/crontabs/root
+# An update asked for on the web page: checked every minute.
+grep -q update_tick.sh /usr/spool/cron/crontabs/root ||
+    echo "* * * * * /karotz/scripts/update_tick.sh" >> /usr/spool/cron/crontabs/root
 crond -c /usr/spool/cron/crontabs
 
 nose_waiting

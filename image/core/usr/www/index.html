@@ -456,6 +456,19 @@
       <p class="result" aria-live="polite"></p>
     </section>
 
+    <section id="update" class="card action-card">
+      <div class="title-row">
+        <h2>Update</h2>
+      </div>
+      <p id="update-state" class="state"></p>
+      <div class="controls">
+        <button type="button" id="update-check">Check</button>
+        <button type="button" id="update-go" hidden>Download and install</button>
+      </div>
+      <p class="note">The app server offers a build when it runs with <code>--updates</code>. The rabbit downloads it to its USB key (which needs twice the build's size free), checks it, and restarts into the key's install. Don't switch it off while the nose is yellow.</p>
+      <p class="result" aria-live="polite"></p>
+    </section>
+
     <section id="restart" class="card">
       <div class="title-row">
         <h2>Restart</h2>

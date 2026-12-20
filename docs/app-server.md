@@ -124,7 +124,7 @@ What you can do there:
 - **Schedules**: weekly or periodic starts, the language, the time zone and the rabbit's sounds. The wake-up and sleep times are shown only.
 - **Voice**: makes the rabbit say a text (it takes interactive mode for the speech, then gives it back), and plays back the last recognition (with `--asr-port`).
 - **Assistant**: the language model and its manner (the `assistant` section), and a test question answered without the rabbit.
-- **Security**: shows the token, makes a new one, and downloads the settings file.
+- **Security**: shows the token, makes a new one, the build offered to the rabbit (`--updates`), and downloads the settings file.
 
 **Save** writes the settings file and sends the rabbit what changed: `config` when the applications or the language changed, `scheduleConfig` only when the schedules or the time zone changed (see [Schedules and time zones](#schedules-and-time-zones)). The previous file is kept as `settings.json.bak`. The console keeps the keys it doesn't show (`secret`, `contacts`, `messages`, `social`, ...) as they are.
 
@@ -198,6 +198,7 @@ Messages are `PlatformMessage` protobufs from `userland/proto/platform-message.p
 | `--tts-port N` | none | Also start the speech server on this port. If there is no MP3 encoder or no speech engine, the server logs a message and continues without speech. |
 | `--asr-port N` | none | Also start the speech-recognition server on this port. |
 | `--asr-answer A` | `first` | What the speech-recognition server answers: `recognise` (what was said), `first`, `nomatch`, or the words. |
+| `--updates DIR` | none | Offers the build in DIR (a USB key's folder from `build.sh`, such as `out/usbkey`) to the rabbit's page, at `/updates/`. The list is made again when a file changes. |
 | `--make-token` | off | Prints a new random token (four groups of five letters and digits, about 100 bits) and stops. `--apps` is then not needed. |
 | `--uploads DIR` | `uploads/` in `tools/app-server` | The folder for files posted to `/upload`, and for `asr-last.raw` and `asr-last.wav`. The server makes it if it does not exist. |
 | `--codec C` | `auto` | `auto`, `python` or `protoc`. See [Codec and packages](#codec-and-packages). |
@@ -417,6 +418,8 @@ All endpoints are on the HTTP port (`--http-port`, default 8080).
 | `POST /upload` or `POST /upload/NAME` | Saves the body in the uploads folder. A `multipart/form-data` body: each part with a file name goes to `<date>-<time>-<NAME>-<file name>`, and the other fields are only logged. Another body goes to `<date>-<time>-<NAME>.bin`. `NAME` is `upload` if not given. |
 | `GET /asr/grammar/<id>.abnf` | Sends the launch grammar of the server (ABNF). |
 | `GET /api/karotz/<action>` | The REST API. |
+| `GET /updates/latest.json`, `GET /updates/latest.txt` | With `--updates DIR`: the offered build (`build_id`, `version`, `size`, and each file's name, size and MD5). The text form is one `file MD5 SIZE NAME` line per file, for the rabbit. The key's `lapinlibre.txt` and `install-log.txt` are never offered. Without a build, 404. |
+| `GET /updates/files/<name>` | One file of the offered build. |
 | `GET /admin` | The console (`admin/index.html`, `app.js`, `style.css`). |
 | `GET /admin/api/state` | The console's view: the rabbit (`connected`, `logged_in`, `address`, `interactive`), the applications and their instances, `lang`, `timezone`, `playsounds`, `schedules`, `wakeup`, the settings file, the token, whether a recognition is kept, the last 50 messages. Never an application's `secret`. |
 | `GET /admin/api/events?since=N` | The messages after the first N (`count`, `events`), and the tags of their `rfidCallback` (`tags`). |
@@ -572,6 +575,8 @@ The token protects against other people on your network, not against someone who
 `tests/app_server/test_app_server.py` starts `app_server.py` with the `protoc` codec on free local ports, with `--asr-port`. It plays the controller: it connects, answers the login, and checks what the server sends. It tests the social keys, the contact list, the pending-message flag, the message queries, `/text`, `/log`, the uploads, `info`, `system`, `pending`, `take-as`, `send-raw`, `events-since`, the commands that need interactive mode, the speech-recognition answers and the launch grammar, and the REST API (bad signature, start, command, callback, stop). The protoc argument defaults to the host protoc of the build, or `protoc` on the `PATH`.
 
 `tests/app_server/test_admin.py` tests the console without protoc, with a stand-in for the platform: the page, the state (without secrets), the tags in the messages, saving (merge, `.bak`, atomic write, what is sent, the refusals, a broken file left alone), the JSON and origin checks, the commands, speaking, the last recognition, a new token, the access rule, and that `reload` keeps the messages.
+
+`tests/app_server/test_admin.py` also tests `--updates`: the list (JSON and text), the files, what is never offered, the token, and no build.
 
 `tests/app_server/test_assistant.py` tests the assistant's settings check and the bridge against a fake OpenAI-compatible server (the request, the system prompt, the key, errors), and the console's assistant screen (the key never shown, kept when empty, the test question).
 

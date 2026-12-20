@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# lapinlibre/update_start: asks for the build the app server offers. The request goes to
+# /usr/etc/conf/web/update.request; update_tick.sh (root, cron, every minute) then downloads the
+# build's files to the USB key, checks their MD5s against the server's list, and restarts the rabbit
+# into the key's install, which checks them again before it writes the flash. The progress is in
+# lapinlibre/update's state.
+#   build_id    the offered build's id, as lapinlibre/update showed it (required)
+. /usr/share/lapinlibre/web.sh
+web_begin change
+param build_id
+case $PV in
+[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+*) web_fail "parameter build_id must be a build's id (16 hexadecimal digits)" ;;
+esac
+build_id=$PV
+read_build
+[ "$build_id" != "$BUILD_ID" ] || web_fail "this build is already installed"
+usb_mounted || web_fail "put a USB key in the rabbit first: the update is downloaded to it"
+first_line "$WEB_DATA/update.state"
+case $FL in downloading* | checking* | restarting*) web_fail "an update is already under way" ;; esac
+[ -e "$WEB_DATA/update.request" ] && web_fail "an update is already asked for"
+ini_get /usr/etc/conf/karotz.conf karotz url_app
+case $IV in http://*) ;; *) web_fail "the rabbit has no app server (Settings, Server)" ;; esac
+case $IV in *[!A-Za-z0-9.:/_-]*) web_fail "the app server's address is damaged" ;; esac
+
+mkdir -p "$WEB_DATA" &&
+    printf 'url=%s\nbuild_id=%s\n' "$IV" "$build_id" > "$WEB_DATA/update.request.new" &&
+    mv -f "$WEB_DATA/update.request.new" "$WEB_DATA/update.request" || web_fail "the request couldn't be kept"
+echo waiting > "$WEB_DATA/update.state" || web_log "the update's state couldn't be written"
+web_ok
+reply_json "{\"return\":\"0\",\"build_id\":\"$build_id\"}"

@@ -44,13 +44,13 @@ LIBRARIES = sorted(LIBRARY.parent.glob("web*.sh"))
 READ_ONLY = ["status", "get_version", "get_free_space", "tools_log", "lapinlibre/status", "lapinlibre/logs",
              "lapinlibre/ssh", "lapinlibre/tag_action", "sound_list", "voice_list", "display_cache", "snapshot_list", "snapshot_get", "tools_ps",
              "rfid_list", "rfid_list_ext", "rfid_info", "tag_list", "moods_list", "stories_list", "radios_list", "volume",
-             "lapinlibre/settings", "lapinlibre/clock"]
+             "lapinlibre/settings", "lapinlibre/clock", "lapinlibre/update"]
 # The endpoints that drive the rabbit's daemons, and those that change something else.
 HARDWARE = ["leds", "ears", "ears_reset", "ears_random", "sleep", "wakeup", "sound", "sound_control", "tts",
             "snapshot", "snapshot_view", "rfid_start_record", "rfid_stop_record", "apps/moods", "apps/clock", "stories"]
 CHANGES = ["reboot", "ears_mode", "clear_cache", "clear_snapshots", "lapinlibre/snapshot_delete", "setclock", "rfid_rename", "rfid_delete",
            "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz", "volume_set",
-           "lapinlibre/settings_apply", "lapinlibre/clock_set"]
+           "lapinlibre/settings_apply", "lapinlibre/clock_set", "lapinlibre/update_start"]
 CGIS = READ_ONLY + HARDWARE + CHANGES
 LISTENER = ROOT / "image/core/usr/scripts/tag_listener"
 # The tools the programs use, besides the stubs.
@@ -756,16 +756,16 @@ class EndpointTest(WebApiCase):
         page = (WWW / "index.html").read_text(encoding="utf-8")
         self.assertNotRegex(page, r"(src|href)=\"(https?:)?//")
         # Stage 2's sections, each with its place for the result, and the endpoints they use.
-        for section in ("sleep", "clock", "led", "ears", "sound", "speech", "camera", "tags", "stick", "settings"):
+        for section in ("sleep", "clock", "led", "ears", "sound", "speech", "camera", "tags", "stick", "settings", "update"):
             self.assertRegex(page, rf'<section id="{section}" class="card action-card">')
-        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 10)
+        self.assertEqual(page.count('<p class="result" aria-live="polite"></p>'), 11)
         self.assertIn('id="get-url-template"', page)
         for path in ("leds", "ears", "ears_reset", "ears_random", "ears_mode", "sleep", "wakeup", "sound", "sound_control",
                      "sound_list", "tts", "voice_list", "snapshot", "snapshot_view", "snapshot_list", "snapshot_get",
                      "clear_snapshots", "lapinlibre/snapshot_delete", "status", "rfid_start_record", "rfid_stop_record", "rfid_list_ext", "rfid_rename",
                      "rfid_delete", "rfid_unassign", "clear_rfid", "rfid_assign_url", "rfid_test_url", "rfid_assign_karotz",
                      "moods_list", "stories_list", "radios_list", "apps/moods", "apps/clock", "stories", "volume",
-                     "volume_set", "lapinlibre/settings", "lapinlibre/settings_apply", "lapinlibre/clock", "lapinlibre/clock_set"):
+                     "volume_set", "lapinlibre/settings", "lapinlibre/settings_apply", "lapinlibre/clock", "lapinlibre/clock_set", "lapinlibre/update", "lapinlibre/update_start"):
             self.assertRegex(script, rf'"(cgi-bin/)?{path}[?"]')
         # A tag's rabbit actions offered by the page are exactly the ones the API allows.
         allowed = re.search(r'WEB_TAG_ENDPOINTS="([^"]*)"', LIBRARY.read_text(encoding="utf-8")).group(1).split()
@@ -960,6 +960,61 @@ class ClockTest(WebApiCase):
         self.box.write("usr/etc/conf/web/clock.conf", 'zone=$(reboot)\nwake_1=7am\nsleep_1=22:00\nwake_9=01:00\n')
         reply = self.json("lapinlibre/clock")
         self.assertEqual((reply["zone"], reply["days"][1]), ("", {"day": 1, "wake": "", "sleep": "22:00"}))
+
+
+class UpdateTest(WebApiCase):
+    """lapinlibre/update and lapinlibre/update_start: the build the app server offers, and the
+    request that update_tick.sh carries out."""
+
+    LIST = "build_id 0123456789abcdef\nversion v0.3.0\nsize 41943040\nfile 00 10 build_id\n"
+
+    def setUp(self):
+        super().setUp()
+        self.box.write("usr/etc/conf/karotz.conf", "[karotz]\nip_server=192.168.1.10\nurl_app=http://192.168.1.10:8080\n")
+        self.box.write("usr/etc/conf/lapinlibre_build_id", "57a75d60523288de\n")
+        self.box.write("curl.body", self.LIST)
+
+    def test_offered_build(self):
+        self.box.mount_stick()
+        self.box.write("df-usb.txt", "/dev/uba1 7800000 100000 7700000 2% /mnt/usbkey\n")
+        reply = self.json("lapinlibre/update")
+        self.assertEqual({k: reply[k] for k in ("installed_id", "server", "offered_id", "offered_version", "offered_size",
+                                                 "available", "usb", "usb_free_kb", "state")},
+                         {"installed_id": "57a75d60523288de", "server": "http://192.168.1.10:8080", "offered_id": "0123456789abcdef",
+                          "offered_version": "v0.3.0", "offered_size": "41943040", "available": "1", "usb": "1",
+                          "usb_free_kb": "7700000", "state": ""})
+        self.assertIn("http://192.168.1.10:8080/updates/latest.txt", self.box.actions_log())
+
+    def test_same_build_or_no_server(self):
+        self.box.write("curl.body", self.LIST.replace("0123456789abcdef", "57a75d60523288de"))
+        self.assertEqual(self.json("lapinlibre/update")["available"], "0")
+        self.box.write("curl.fail", "7 Failed to connect")
+        reply = self.json("lapinlibre/update")
+        self.assertEqual((reply["offered_id"], reply["available"], reply["usb"]), ("", "0", "0"))
+
+    def test_hostile_list_is_ignored(self):
+        self.box.write("curl.body", 'build_id $(reboot)\nversion "x<y>"\nsize 1e9\n')
+        reply = self.json("lapinlibre/update")
+        self.assertEqual((reply["offered_id"], reply["offered_version"], reply["offered_size"]), ("", "", ""))
+
+    def test_start_writes_the_request(self):
+        self.box.mount_stick()
+        reply = self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef")
+        self.assertEqual(reply, {"return": "0", "build_id": "0123456789abcdef"})
+        self.assertEqual((self.sb / "usr/etc/conf/web/update.request").read_text(),
+                         "url=http://192.168.1.10:8080\nbuild_id=0123456789abcdef\n")
+        self.assertEqual(self.json("lapinlibre/update")["state"], "waiting")
+        self.assertError(self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef"), "already")
+
+    def test_start_refusals(self):
+        self.assertError(self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef"), "USB key")
+        self.box.mount_stick()
+        for body, word in (("build_id=xyz", "16 hexadecimal"), ("", "16 hexadecimal"),
+                           ("build_id=57a75d60523288de", "already installed")):
+            self.assertError(self.json("lapinlibre/update_start", method="POST", body=body), word)
+        self.box.write("usr/etc/conf/web/update.state", "downloading 3/9\n")
+        self.assertError(self.json("lapinlibre/update_start", method="POST", body="build_id=0123456789abcdef"), "under way")
+        self.assertFalse((self.sb / "usr/etc/conf/web/update.request").exists())
 
 
 class CostTest(WebApiCase):

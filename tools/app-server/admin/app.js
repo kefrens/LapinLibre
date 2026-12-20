@@ -383,6 +383,8 @@ async function tryAssistant(event) {
 function renderSecurity() {
   $("sec-token").textContent = state.token || "none";
   $("sec-copy").disabled = !state.token;
+  const u = state.update;
+  $("sec-update").textContent = u ? `${u.version || "?"} (build ${u.build_id}), ${(u.size / 1048576).toFixed(1)} MB` : "None.";
 }
 
 async function newToken() {
