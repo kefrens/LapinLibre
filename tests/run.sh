@@ -55,7 +55,7 @@ section() {
 
 # The app server (tools/app-server) against a fake controller, with the system build's protoc 2.3.0;
 # then its speech recognition (the sessions through the model only where sherpa-onnx and the model
-# files are, else skipped).
+# files are, else skipped), and its speech server's streaming (with a fake engine).
 app_server_tests() {
     local out
     if out=$("$LL_PY" -I -B -W ignore::ResourceWarning "$T/app_server/test_app_server.py" \
@@ -71,6 +71,13 @@ app_server_tests() {
     else
         printf '%s\n' "$out" | tail -40
         echo "FAIL  app server speech recognition"
+        return 1
+    fi
+    if out=$("$LL_PY" -I -B "$T/app_server/test_tts_server.py" 2>&1); then
+        echo "PASS  app server speech: $(printf '%s\n' "$out" | grep -o 'Ran [0-9]* tests')"
+    else
+        printf '%s\n' "$out" | tail -40
+        echo "FAIL  app server speech"
         return 1
     fi
 }

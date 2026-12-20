@@ -3,7 +3,8 @@
 """A speech-recognition server for the rabbit's voice-daemon (voice.conf [asr]).
 
 voice-daemon connects over TCP, sends the grammar (an ABNF text, or the URL
-of one: the controller's launch grammar, /asr/grammar/<id>.abnf), then the
+of one: the controller's launch grammar, /asr/grammar/<id>.abnf) with the
+audio's sample rate, then the
 microphone's audio in chunks, each an AsrMsg (userland/proto/asr-message.proto)
 preceded by its length (4 bytes, network order), and waits for an AsrMsg with
 a Response (code, words, semantic, score). What it answers, for each session:
@@ -20,8 +21,11 @@ with the semantic the grammar gives the answered alternative ({<app>key</app>
 grammar given by URL comes from set_grammar_source's function when the app
 server runs this one (app_server.py --asr-port), or is fetched.
 
-The audio is 8-bit mu-law, mono, 8000 samples a second: voice-daemon reads
-/dev/audio at 16 kHz and sends every second byte. With "recognise", Silero VAD
+The audio is 8-bit mu-law, mono, at the rate the grammar's message gives
+(AsrMsg.rate): 16000 samples a second, all the microphone gives, from a
+current voice-daemon, or 8000 (voice.conf [asr] rate=8000, and older daemons,
+which send no rate: they sent every second byte). 8 kHz audio is upsampled to
+the model's 16 kHz. With "recognise", Silero VAD
 (sherpa-onnx's) finds the end of the speech: the answer comes SILENCE_END_S
 after the speaker stops, at most SPEECH_MAX_S after the speech starts, or
 NOINPUT_S without any speech; Parakeet TDT 0.6B v3 (int8, on the CPU,
@@ -57,10 +61,12 @@ AFTER_S = 1.5
 CODES = {"OK": 1, "ERROR": 2, "TIMEOUT": 3, "TERMINATED": 4, "CANCELLED": 5, "BUSY": 6, "COMPFAILURE": 7,
          "NOMATCH": 8, "NOINPUT": 9}
 
-# The audio as voice-daemon sends it, and as the detector and the model take it (twice the samples,
-# each new one between two old ones).
+# The audio as older voice-daemons send it (and current ones with voice.conf [asr] rate=8000), and as
+# the detector and the model take it (8 kHz audio gets twice the samples, each new one between two
+# old ones). A current voice-daemon sends MODEL_RATE, and says so in AsrMsg.rate.
 RATE = 8000
 MODEL_RATE = 16000
+RATES = (RATE, MODEL_RATE)
 # Recognition: the silence that ends the speech, the longest speech taken, the time without speech
 # that is NOINPUT, the speech too short to answer when it matches nothing (all in seconds of audio),
 # the detector's threshold (the rabbit's microphone is quiet: Silero's default of 0.5 cut the start
@@ -257,12 +263,12 @@ def upsample(samples, last=0.0):
     return out, last
 
 
-def write_wav(path, data):
-    """mu-law bytes as a 16-bit WAV at RATE."""
+def write_wav(path, data, rate=RATE):
+    """mu-law bytes as a 16-bit WAV at `rate`."""
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
-        w.setframerate(RATE)
+        w.setframerate(rate)
         w.writeframes(struct.pack(f"<{len(data)}h", *(MULAW[b] for b in data)))
 
 
@@ -325,19 +331,24 @@ class Recogniser:
 
 
 class Listening:
-    """One session's audio through the voice-activity detector. feed() takes mu-law bytes as they
-    come and returns ("speech", samples) once the speech has ended (or reached SPEECH_MAX_S),
-    ("noinput", None) after NOINPUT_S without speech, or None to wait for more."""
+    """One session's audio through the voice-activity detector. feed() takes mu-law bytes at `rate`
+    (RATE or MODEL_RATE) as they come and returns ("speech", samples) once the speech has ended (or
+    reached SPEECH_MAX_S), ("noinput", None) after NOINPUT_S without speech, or None to wait for
+    more."""
 
-    def __init__(self, recogniser):
+    def __init__(self, recogniser, rate=RATE):
         self.vad, self.window = recogniser.listener()
+        self.rate = rate
         self.pending = []
         self.last = 0.0           # the last sample, for the upsampling
         self.samples = 0          # the samples given to the detector so far (at MODEL_RATE)
         self.speech_from = None   # where the speech started, in samples
 
     def feed(self, data):
-        more, self.last = upsample(decode_audio(data), self.last)
+        if self.rate == MODEL_RATE:
+            more = decode_audio(data)
+        else:
+            more, self.last = upsample(decode_audio(data), self.last)
         self.pending += more
         while len(self.pending) >= self.window:
             self.vad.accept_waveform(self.pending[:self.window])
@@ -388,7 +399,7 @@ class Session(socketserver.BaseRequestHandler):
         peer = self.client_address[0]
         log(f"session from {peer}")
         grammar, audio, started, answered = "", bytearray(), None, False
-        listening = Listening(Session.recogniser) if Session.answer == "recognise" else None
+        rate, listening = RATE, None
         self.request.settimeout(30)
         try:
             while True:
@@ -403,8 +414,13 @@ class Session(socketserver.BaseRequestHandler):
                         audio += value
                         chunk += value
                         started = started or time.time()
+                    elif number == 4 and not audio:
+                        rate = value if value in RATES else RATE
+                        log(f"audio: {rate} samples a second")
                 if answered:
                     continue
+                if listening is None and Session.answer == "recognise":
+                    listening = Listening(Session.recogniser, rate)
                 if listening is not None:
                     heard = listening.feed(chunk) if chunk else None
                     if heard is not None:
@@ -419,10 +435,10 @@ class Session(socketserver.BaseRequestHandler):
                     answered = True
         except (EOFError, OSError):
             pass
-        log(f"session ended: {len(audio)} bytes of audio ({len(audio) / RATE:.1f} s)")
+        log(f"session ended: {len(audio)} bytes of audio ({len(audio) / rate:.1f} s at {rate} Hz)")
         if Session.keep and audio:
             (Session.keep / "asr-last.raw").write_bytes(bytes(audio))
-            write_wav(Session.keep / "asr-last.wav", audio)
+            write_wav(Session.keep / "asr-last.wav", audio, rate)
 
     @staticmethod
     def framed(payload):

@@ -19,6 +19,9 @@ message AsrMsg {
   optional string grammar = 1;
   optional bytes audio = 2;
   optional Response response = 3;
+  // The audio's sample rate, sent with the grammar: 16000 (every sample the
+  // microphone gives) or 8000. A message without it means 8000 (older daemons).
+  optional int32 rate = 4;
 }
 
 message Response {

@@ -26,8 +26,8 @@ the configured version) and an application folder that is no longer
 configured, schedules, contacts and the social keys, the pending-message
 flag, then interactive mode (a refused configId, a start) and every request
 an application can make, signals while interactive, an application's own
-connection to the controller's server, the stop, RFID and button events
-while available, an interactive ttl that runs out, the remote system
+connection to the controller's server, the stop, a long press while music
+plays (paused, then resumed), RFID and button events while available, an interactive ttl that runs out, the remote system
 commands, and finally the platform dropping the connection (the controller
 reconnects).
 
@@ -494,6 +494,15 @@ def drive(d, bus, trigger=None, when="interactive"):
              settle=2.0)
         platform.send(app, 'id: "a-ping2" interactiveId: "ia-1" ping { }')
         step("a ping once stopped", 'correlationId: "a-ping2"')
+
+        # A long press while music plays (available): whatever is said stops, the music is paused
+        # rather than stopped, and plays on after a recognition that starts nothing, without the
+        # failure sound (which would replace it in the player).
+        fake.emit("Multimedia", "multi_callback", "i", 1)
+        fake.emit("Button", "lclick_start")
+        fake.emit("Button", "lclick_stop")
+        fake.emit("Voice", "asr_event", "sssi", "asr-music", "<nomatch>", "", 2)
+        step("a long press while music plays: paused, then resumed", "Multimedia resume")
 
         # A tag laid on the nose: the signal (the controller only passes it on, here to the
         # platform unless a hosted application has it) and the tag listener's questions. Starting

@@ -384,7 +384,9 @@ curl "http://localhost:8080/api/karotz/led?interactiveid=<id>&action=light&color
 
 ### The speech server
 
-The speech server makes speech from text for voice-daemon on the rabbit. voice-daemon sends a POST to the URL in `voice.conf` for the language (`[tts] en=http://192.168.1.10:8081/en`). The body is the text in SSML-style `<s>` and `<break>` tags. The server removes the tags, makes the speech, and sends back an MP3 (`audio/mpeg`, 64 kbit/s). The path gives the language; an empty path is `en`. If the speech fails, the answer is 500. The server keeps each MP3 in memory and sends it again for the same text and language.
+The speech server makes speech from text for voice-daemon on the rabbit. voice-daemon sends a POST to the URL in `voice.conf` for the language (`[tts] en=http://192.168.1.10:8081/en`). The body is the text in SSML-style `<s>` and `<break>` tags. The server removes the tags, makes the speech, and sends back an MP3 (`audio/mpeg`, 64 kbit/s). The path gives the language; an empty path is `en`. If the speech fails, the answer is 500. The server keeps the last 200 MP3s in memory and sends one again for the same text and language.
+
+A text of more than one sentence is streamed: the server cuts it after each `.`, `!`, `?` or `…` followed by a space (a piece under 40 characters goes with the next one), makes the first piece and sends it at once, and makes each next piece while the one before plays. The answer has no `Content-Length`; it ends when the server closes the connection. The rabbit starts to speak after the first sentence is made, not the whole text. If a later piece fails, the answer stops there (and is not kept). The log gives the time to the first piece and to the end.
 
 | Option of `tts_server.py` | Default | What it does |
 |---|---|---|
@@ -413,7 +415,7 @@ uv run python tts_server.py --selftest
 
 The speech-recognition server answers voice-daemon's recognition requests. It can recognise what was said (`recognise`), or send back a result that you choose. voice-daemon connects over TCP to the server in `voice.conf` `[asr]`. It sends the grammar (ABNF text, or a URL of a grammar), then the audio in parts, until the server answers. Each message is an `AsrMsg` (`userland/proto/asr-message.proto`) with a 4-byte length in network byte order before it. The server sends one `AsrMsg` with a `Response`.
 
-The audio is 8-bit mu-law, mono, 8000 samples a second: voice-daemon reads `/dev/audio` at 16 kHz and sends every second byte (checked with a 1 kHz tone played on the rabbit, 2026-10-30).
+The audio is 8-bit mu-law, mono, at the rate in the grammar's message (`AsrMsg.rate`): 16000 samples a second (every sample of `/dev/audio`) from a current voice-daemon, or 8000 from one with `voice.conf` `[asr] rate=8000` and from older ones, which send no rate (they sent every second byte; checked with a 1 kHz tone played on the rabbit, 2026-10-30). The server upsamples 8 kHz audio to the model's 16 kHz. A current voice-daemon needs this server or a later one: an older server takes its 16 kHz audio for 8 kHz. Set `rate=8000` on the rabbit to use an older server.
 
 | Answer setting | What the server answers |
 |---|---|
@@ -432,7 +434,7 @@ uv run python asr_server.py --fetch
 
 `--fetch` downloads `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2` and `silero_vad.onnx` from the `asr-models` release of k2-fsa/sherpa-onnx on GitHub, checks the SHA-256 of each, and unpacks the archive. The server checks the SHA-256 of each model file when it loads them. Parakeet v3 is under CC-BY-4.0, Silero VAD under MIT.
 
-For a grammar given by URL: when the server runs inside `app_server.py`, a URL that ends in `/asr/grammar/<id>.abnf` gets the launch grammar of the app server. The controller gives this URL with its `domain_app` host. Another URL is downloaded. When the session ends, the server logs the length of the audio. Inside `app_server.py`, it keeps the audio of the last session in the uploads folder: `asr-last.raw` (as sent: mu-law, 8 kHz) and `asr-last.wav` (16-bit).
+For a grammar given by URL: when the server runs inside `app_server.py`, a URL that ends in `/asr/grammar/<id>.abnf` gets the launch grammar of the app server. The controller gives this URL with its `domain_app` host. Another URL is downloaded. When the session ends, the server logs the length of the audio. Inside `app_server.py`, it keeps the audio of the last session in the uploads folder: `asr-last.raw` (as sent: mu-law, at the session's rate) and `asr-last.wav` (16-bit).
 
 | Option of `asr_server.py` | Default | What it does |
 |---|---|---|
@@ -487,4 +489,6 @@ Run the server on your own machine, on a trusted network. Do not put it on a pub
 
 `tests/app_server/test_app_server.py` starts `app_server.py` with the `protoc` codec on free local ports, with `--asr-port`. It plays the controller: it connects, answers the login, and checks what the server sends. It tests the social keys, the contact list, the pending-message flag, the message queries, `/text`, `/log`, the uploads, `info`, `system`, `pending`, `take-as`, `send-raw`, `events-since`, the commands that need interactive mode, the speech-recognition answers and the launch grammar, and the REST API (bad signature, start, command, callback, stop). The protoc argument defaults to the host protoc of the build, or `protoc` on the `PATH`.
 
-`tests/app_server/test_asr_server.py` tests `recognise`: the mu-law table and the upsampling, the match to the grammar (accents, punctuation, a phrase inside a longer one, nothing close), and whole sessions over TCP through the model. The sessions send the model's own recordings (German, English, Spanish, French) as the rabbit sends audio (8 kHz mu-law in 1024-byte parts): each answers its own sentence with its semantic; words not in the grammar give `NOMATCH`; silence gives `NOINPUT`; a short sound first is not answered; the end of the speech comes after the silence. They need sherpa-onnx and the model files, else they are skipped: in `tools/app-server`, `uv run python -I -B ../../tests/app_server/test_asr_server.py`.
+`tests/app_server/test_asr_server.py` tests `recognise`: the mu-law table and the upsampling, the match to the grammar (accents, punctuation, a phrase inside a longer one, nothing close), and whole sessions over TCP through the model. The sessions send the model's own recordings (German, English, Spanish, French) as the rabbit sends audio (8 kHz mu-law in 1024-byte parts, and one at 16 kHz in 2048-byte parts): each answers its own sentence with its semantic; words not in the grammar give `NOMATCH`; silence gives `NOINPUT`; a short sound first is not answered; the end of the speech comes after the silence. They need sherpa-onnx and the model files, else they are skipped: in `tools/app-server`, `uv run python -I -B ../../tests/app_server/test_asr_server.py`. It also checks, without the model, that a session's audio is taken at the rate the grammar's message gives, and at 8 kHz without one.
+
+`tests/app_server/test_tts_server.py` tests the speech server's streaming with a fake engine: the cut into sentences, the first piece sent before the next ones are made, the cache, a failure after the first piece (the answer stops) and a failure of the first one (500).
